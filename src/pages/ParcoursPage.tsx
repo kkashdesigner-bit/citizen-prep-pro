@@ -51,6 +51,14 @@ export default function ParcoursPage() {
     const [mismatchFeature, setMismatchFeature] = useState('');
     const nextClassRef = useRef<HTMLDivElement | null>(null);
 
+    // Sticky mini-HUD once the hero has scrolled away — "where am I on the road?"
+    const [showHud, setShowHud] = useState(false);
+    useEffect(() => {
+        const onScroll = () => setShowHud(window.scrollY > 420);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        return () => window.removeEventListener('scroll', onScroll);
+    }, []);
+
     const isLoading = authLoading || profileLoading || tierLoading || parcoursLoading;
 
     // Computations
@@ -132,6 +140,41 @@ export default function ParcoursPage() {
                 path="/parcours"
             />
             <LearnSidebar />
+
+            {/* ─── Sticky progress HUD ─── */}
+            <AnimatePresence>
+                {showHud && nextClass && (
+                    <motion.div
+                        initial={{ y: -56, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ y: -56, opacity: 0 }}
+                        transition={{ duration: 0.28, ease: 'easeOut' }}
+                        className="fixed top-0 inset-x-0 md:left-[260px] z-40 border-b border-[var(--dash-card-border)] bg-white/90 backdrop-blur"
+                    >
+                        <div className="mx-auto flex h-12 max-w-4xl items-center gap-3 px-4">
+                            <Route className="h-4 w-4 shrink-0 text-[#0055A4]" />
+                            <span className="shrink-0 text-sm font-extrabold text-gray-900">
+                                Classe {nextClass.class_number}
+                            </span>
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100">
+                                <div
+                                    className="h-full rounded-full bg-[#0055A4] transition-all duration-500"
+                                    style={{ width: `${progressPercent}%` }}
+                                />
+                            </div>
+                            <span className="shrink-0 text-xs font-bold tabular-nums text-gray-400">
+                                {completedCount}/{totalClasses}
+                            </span>
+                            <button
+                                onClick={() => nextClassRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                                className="shrink-0 rounded-full bg-[#0055A4] px-3.5 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-[#1B6ED6]"
+                            >
+                                Reprendre
+                            </button>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             <main className="flex-1 md:ml-[260px] pb-24 md:pb-8 flex justify-center overflow-x-hidden">
                 <div className="w-full max-w-4xl px-3 sm:px-4 md:px-8 py-6 md:py-8">
@@ -295,7 +338,7 @@ export default function ParcoursPage() {
                 </div>
             </main >
 
-            <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} featureLabel="90 niveaux supplémentaires, 1 500+ questions, examens blancs, entraînement par catégories et suivi de progression" />
+            <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} featureLabel="90 niveaux supplémentaires, 1 500+ questions, examens blancs, entraînement par catégories et suivi de progression" context="classes" />
             <TierMismatchPopup open={showMismatch} onOpenChange={setShowMismatch} userTier={tier} requiredTier="premium" featureLabel={mismatchFeature} />
             <TierInfoPopup context="parcours" onUpgrade={() => { tier === 'free' ? setShowGate(true) : setShowMismatch(true); }} />
         </div >

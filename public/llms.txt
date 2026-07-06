@@ -28,6 +28,12 @@ Offres : essai gratuit (1 examen démo), abonnement Standard (6,99 €/mois), ab
 - [En combien de temps reçoit-on les résultats ?](https://gocivique.fr/guides/combien-de-temps-resultats): délais d'obtention des résultats
 - [Comment s'inscrire à l'examen ?](https://gocivique.fr/guides/comment-sinscrire): procédure et pièces nécessaires
 
+## Banque de questions et démarches par département
+
+- [Questions de l'examen avec réponses](https://www.gocivique.fr/questions): chaque question officielle expliquée, classée par thème — une page par question avec la bonne réponse et son explication
+- [Examen civique par département](https://www.gocivique.fr/prefectures): inscription auprès de la préfecture et préparation, pour chacun des 101 départements
+- [Mini-test gratuit (2 minutes, sans inscription)](https://www.gocivique.fr/quiz?mode=demo&mini=1): 5 vraies questions d'examen avec résultat immédiat
+
 ## Thèmes du programme
 
 - [Principes et valeurs de la République](https://gocivique.fr/themes/valeurs-republique): liberté, égalité, fraternité, laïcité et symboles
