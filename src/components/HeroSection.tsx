@@ -8,6 +8,7 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import ParticleMesh from '@/components/ParticleMesh';
 import Logo from '@/components/Logo';
 import DemoExamPopup from '@/components/DemoExamPopup';
+import { isDemoUsed } from '@/components/DemoAccessGuards';
 
 export default function HeroSection() {
   const { t } = useLanguage();
@@ -23,7 +24,14 @@ export default function HeroSection() {
   }, []);
 
   const handleStart = () => {
-    if (!user) { navigate('/auth'); return; }
+    if (!user) {
+      // Value before identity: a first-time visitor answers real exam questions
+      // within seconds (5-question mini-test, no account). Signup comes at the
+      // results screen, framed as saving their progress.
+      if (!isDemoUsed()) { navigate('/quiz?mode=demo&mini=1'); return; }
+      navigate('/auth');
+      return;
+    }
     if (profileLoading) { navigate('/learn'); return; }
     if (!profile?.onboarding_completed) { navigate('/onboarding'); return; }
     navigate('/learn');

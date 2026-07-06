@@ -9,16 +9,18 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
-import { ExamLevel, getCorrectAnswerText } from '@/lib/types';
+import { ExamLevel, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
 import SubscriptionGate from '@/components/SubscriptionGate';
+import ExamBottomBar from '@/components/exam/ExamBottomBar';
+import { useExamShortcuts } from '@/hooks/useExamShortcuts';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 
 import { Progress } from '@/components/ui/progress';
-import { ChevronLeft, ChevronRight, Flag, CheckCircle, SkipForward, BookmarkCheck, X, AlertTriangle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flag, CheckCircle, SkipForward, BookmarkCheck, X, AlertTriangle, Zap, ZapOff } from 'lucide-react';
 import Logo from '@/components/Logo';
 
 export interface QuizError {
@@ -164,6 +166,13 @@ export default function Quiz() {
   const [flagged, setFlagged] = useState<Set<number>>(new Set());
   const [timeRemaining, setTimeRemaining] = useState(QUIZ_TIME);
   const [startTime, setStartTime] = useState(Date.now());
+  // Auto-advance: selecting an answer moves to the next question (exam mode only).
+  // Persisted preference; toggleable from the bottom bar (mobile) and hint row (desktop).
+  const [autoAdvance, setAutoAdvance] = useState(() => localStorage.getItem('exam_auto_advance') !== 'off');
+  const toggleAutoAdvance = () => setAutoAdvance(prev => {
+    localStorage.setItem('exam_auto_advance', prev ? 'off' : 'on');
+    return !prev;
+  });
   // Per-question timer for SM-2 spaced repetition quality scoring
   const questionStartTime = useRef(Date.now());
   const questionTimes = useRef<Record<number, number>>({});
@@ -261,10 +270,16 @@ export default function Quiz() {
   const handleAnswer = (answer: string) => {
     const question = questions[currentIndex];
     if (!question) return;
+    const isFirstAnswer = answers[question.id] === undefined;
     const timeSpentMs = Date.now() - questionStartTime.current;
     questionTimes.current[question.id] = timeSpentMs;
     setAnswers((prev) => ({ ...prev, [question.id]: answer }));
     saveAnswer(question, answer, timeSpentMs);
+    // Auto-advance: exam mode only (no feedback to read), first answer on this
+    // question, and not the last one. 450ms lets the selection register visually.
+    if (autoAdvance && effectiveMode === 'exam' && isFirstAnswer && currentIndex < questions.length - 1) {
+      setTimeout(() => warpTo(currentIndex + 1), 450);
+    }
   };
 
   const toggleFlag = () => {
@@ -289,6 +304,39 @@ export default function Quiz() {
       setTimeout(() => setWarpState('idle'), 250);
     }, 200);
   };
+
+  // ─── Swipe navigation (mobile): left = next, right = previous ───
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStart.current) return;
+    const dx = e.changedTouches[0].clientX - touchStart.current.x;
+    const dy = e.changedTouches[0].clientY - touchStart.current.y;
+    touchStart.current = null;
+    // Require a deliberate horizontal swipe; ignore scrolls and taps
+    if (Math.abs(dx) < 60 || Math.abs(dy) > 50) return;
+    if (dx < 0) warpTo(Math.min(questions.length - 1, currentIndex + 1));
+    else warpTo(Math.max(0, currentIndex - 1));
+  };
+
+  // ─── Keyboard shortcuts: 1–4/A–D answer, Enter/→ next, ← prev, F flag ───
+  useExamShortcuts({
+    enabled: questions.length > 0 && !showResults,
+    optionCount: questions[currentIndex] ? getQuestionOptions(questions[currentIndex]).length : 0,
+    onSelect: (i) => {
+      const q = questions[currentIndex];
+      if (!q) return;
+      // Feedback modes lock the question once answered
+      if (effectiveMode !== 'exam' && answers[q.id] !== undefined) return;
+      const opts = getQuestionOptions(q);
+      if (opts[i] !== undefined) handleAnswer(opts[i]);
+    },
+    onNext: () => warpTo(Math.min(questions.length - 1, currentIndex + 1)),
+    onPrev: () => warpTo(Math.max(0, currentIndex - 1)),
+    onFlag: toggleFlag,
+  });
 
   const handleFinish = useCallback(() => {
     const timeSpent = Math.floor((Date.now() - startTime) / 1000);
@@ -387,12 +435,13 @@ export default function Quiz() {
     }
 
     // First-time anonymous demo: remember it's been used so the next attempt asks for sign-up.
-    if (rawMode === 'demo' && !user) {
+    // The 5-question mini-test doesn't consume it — it's the landing hook, not the full demo.
+    if (rawMode === 'demo' && !user && !isMiniQuiz) {
       try { localStorage.setItem('gocivique_demo_used', '1'); } catch { /* ignore */ }
     }
     // Navigate to the results page
     navigate('/results');
-  }, [answers, questions, startTime, classIdParam, updateClassProgress, user, rawMode, navigate]);
+  }, [answers, questions, startTime, classIdParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate]);
 
   const handleRetry = useCallback(() => {
     sessionStorage.removeItem('quizResults');
@@ -513,7 +562,7 @@ export default function Quiz() {
       </div>
 
       {/* ─── Main Content ─── */}
-      <div className="flex-1 w-full max-w-7xl mx-auto py-4 sm:py-6 px-3 sm:px-4 md:px-6">
+      <div className="flex-1 w-full max-w-7xl mx-auto pt-4 sm:pt-6 pb-28 sm:pb-6 px-3 sm:px-4 md:px-6">
         <div className="flex gap-6 items-start">
 
           {/* ─── Left Column: Question Area ─── */}
@@ -530,7 +579,11 @@ export default function Quiz() {
             </div>
 
             {/* Question card */}
-            <div className="glass-card rounded-xl p-4 sm:p-6 md:p-8 mb-4 sm:mb-6">
+            <div
+              className="glass-card rounded-xl p-4 sm:p-6 md:p-8 mb-4 sm:mb-6"
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+            >
               {/* Flag toggle — desktop only (mobile version is below) */}
               <div className="hidden sm:flex justify-end mb-4">
                 <button
@@ -572,8 +625,8 @@ export default function Quiz() {
               </button>
             </div>
 
-            {/* Navigation buttons */}
-            <div className="flex items-center justify-between gap-2 sm:gap-3">
+            {/* Navigation buttons — desktop/tablet only; mobile uses the fixed bottom bar */}
+            <div className="hidden sm:flex items-center justify-between gap-2 sm:gap-3">
               <Button
                 variant="outline"
                 onClick={() => warpTo(Math.max(0, currentIndex - 1))}
@@ -609,6 +662,34 @@ export default function Quiz() {
                 </Button>
               )}
             </div>
+
+            {/* Keyboard hints + auto-advance toggle (desktop) */}
+            <div className="hidden sm:flex items-center justify-between mt-3">
+              <p className="text-[11px] text-muted-foreground tracking-wide">{t('quiz.kbdHint')}</p>
+              <button
+                onClick={toggleAutoAdvance}
+                aria-pressed={autoAdvance}
+                className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest transition-colors ${autoAdvance ? 'text-primary' : 'text-muted-foreground hover:text-primary'}`}
+              >
+                {autoAdvance ? <Zap className="h-3.5 w-3.5" /> : <ZapOff className="h-3.5 w-3.5" />}
+                {t('quiz.autoAdvance')}
+              </button>
+            </div>
+
+            {/* Fixed thumb-zone action bar (mobile) */}
+            {!showResults && (
+              <ExamBottomBar
+                current={currentIndex}
+                total={questions.length}
+                answered={answeredCount}
+                isLast={currentIndex === questions.length - 1}
+                autoAdvance={autoAdvance}
+                onPrev={() => warpTo(Math.max(0, currentIndex - 1))}
+                onNext={() => warpTo(Math.min(questions.length - 1, currentIndex + 1))}
+                onFinish={handleFinish}
+                onToggleAuto={toggleAutoAdvance}
+              />
+            )}
 
             {/* ─── Mobile Stats + Navigator (visible only on small screens) ─── */}
             <div className="lg:hidden mt-5 space-y-4">
@@ -706,6 +787,7 @@ export default function Quiz() {
         }}
         requiredTier={gateTier}
         featureLabel={gateTier === 'premium' ? 'Entraînement par catégorie' : 'Examens illimités'}
+        context={gateTier === 'premium' ? 'category_training' : 'exam_limit'}
       />
 
       {/* ─── Exit Warning Modal ─── */}

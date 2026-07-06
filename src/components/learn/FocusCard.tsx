@@ -120,6 +120,7 @@ export default function FocusCard({ examHistory }: FocusCardProps) {
         onOpenChange={setShowGate}
         requiredTier="premium"
         featureLabel={gateLabel}
+        context="category_training"
       />
     </>
   );

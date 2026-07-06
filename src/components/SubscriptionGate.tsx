@@ -3,17 +3,30 @@ import { useNavigate } from 'react-router-dom';
 import useEmblaCarousel from 'embla-carousel-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Check, ArrowRight, Loader2, X, CheckCircle2, Lock, Crown, Sparkles, Infinity } from 'lucide-react';
+import { Check, ArrowRight, Loader2, X, CheckCircle2, Lock, Crown, Sparkles, Infinity, CalendarDays } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
+import { useUserProfile } from '@/hooks/useUserProfile';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { setPendingCheckout, startCheckout } from '@/lib/checkout';
 import { toast } from 'sonner';
+
+/** Which blocked feature opened the gate — drives a benefit-specific pitch. */
+export type GateContext = 'exam_limit' | 'category_training' | 'revision' | 'classes';
+
+const CONTEXT_KEY: Record<GateContext, string> = {
+  exam_limit: 'gate.ctx.examLimit',
+  category_training: 'gate.ctx.categoryTraining',
+  revision: 'gate.ctx.revision',
+  classes: 'gate.ctx.classes',
+};
 
 interface SubscriptionGateProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   requiredTier?: 'standard' | 'premium';
   featureLabel?: string;
+  context?: GateContext;
 }
 
 const plans = {
@@ -28,9 +41,10 @@ const plans = {
     features: ['Tout dans Standard', 'Entraînement ciblé par catégorie', 'Traduction instantanée (5 langues)', 'Accès libre entre les classes', 'Guides vidéo'],
   },
   lifetime: {
-    name: 'Accès à Vie', icon: <Infinity className="w-4 h-4" />, price: '99', period: ' à vie',
-    periodLabel: 'Paiement unique · Aucun abonnement', color: '#7C3AED', cta: 'Activer à vie',
-    features: ['Tout dans Premium', 'Accès Premium complet à vie', 'Accès anticipé aux nouveautés', 'Badge exclusif Membre Fondateur'],
+    // Price matches the live Stripe price (30 € one-time, "Accès à Vie — GoCivique").
+    name: 'Accès à Vie', icon: <Infinity className="w-4 h-4" />, price: '30', period: ' à vie',
+    periodLabel: 'Prix de lancement · Paiement unique, aucun abonnement, aucun renouvellement', color: '#7C3AED', cta: 'Activer à vie',
+    features: ['Tout dans Premium', 'Accès Premium complet à vie', 'Aucun prélèvement récurrent', 'Badge exclusif Membre Fondateur'],
   },
 } as const;
 type PlanKey = keyof typeof plans;
@@ -41,11 +55,24 @@ const planGradient = (id: PlanKey) =>
   : 'linear-gradient(135deg, #0055A4, #1B6ED6)';
 
 const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
-  function SubscriptionGate({ open, onOpenChange, requiredTier = 'standard', featureLabel }, ref) {
+  function SubscriptionGate({ open, onOpenChange, requiredTier = 'standard', featureLabel, context }, ref) {
     const navigate = useNavigate();
     const { user } = useAuth();
+    const { t } = useLanguage();
     const { isPremium, isStandardOrAbove } = useSubscription();
+    const { profile } = useUserProfile();
     const [isProcessingPlan, setIsProcessingPlan] = useState<PlanKey | null>(null);
+
+    // Honest urgency: the user's own prefecture date, never a manufactured clock.
+    const examDays = (() => {
+      if (!profile?.exam_date) return null;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const exam = new Date(`${profile.exam_date}T00:00:00`);
+      const d = Math.round((exam.getTime() - today.getTime()) / 86400000);
+      return d > 0 ? d : null;
+    })();
+    const contextText = context ? t(CONTEXT_KEY[context]) : null;
 
     // Plans that would actually unlock the gated feature.
     const availablePlans: PlanKey[] =
@@ -117,13 +144,22 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
               <Lock className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-lg font-bold text-white mb-0.5">Débloquez l'accès complet</h2>
-            {featureLabel ? (
+            {featureLabel && (
               <div className="inline-flex items-center gap-1.5 mt-1.5 bg-white/10 px-3 py-1 rounded-full text-white/90 text-[11px] font-medium border border-white/5">
                 <Lock className="w-3 h-3" />
                 {featureLabel}
               </div>
-            ) : (
+            )}
+            {contextText ? (
+              <p className="text-xs text-white/70 mt-1.5 max-w-md mx-auto leading-relaxed">{contextText}</p>
+            ) : !featureLabel && (
               <p className="text-xs text-white/60">Choisissez le forfait idéal pour réussir votre naturalisation</p>
+            )}
+            {examDays !== null && (
+              <div className="inline-flex items-center gap-1.5 mt-2.5 bg-amber-500/15 px-3 py-1 rounded-full text-amber-300 text-[11px] font-bold border border-amber-500/25">
+                <CalendarDays className="w-3 h-3" />
+                {t('gate.countdown').replace('{n}', String(examDays))}
+              </div>
             )}
           </div>
 

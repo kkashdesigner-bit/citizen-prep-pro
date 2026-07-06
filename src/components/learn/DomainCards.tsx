@@ -104,6 +104,7 @@ export default function DomainCards({ categoryProgress, isPremium, onGate, level
         onOpenChange={setShowGate}
         requiredTier="premium"
         featureLabel={gateLabel}
+        context="category_training"
       />
     </>
   );

@@ -22,6 +22,7 @@ import { useParcours } from '@/hooks/useParcours';
 import MiniatureIcon from '@/components/MiniatureIcon';
 import OnboardingChecklist from '@/components/learn/OnboardingChecklist';
 import NextActionCard from '@/components/learn/NextActionCard';
+import JourJBand from '@/components/learn/JourJBand';
 import GuidedTour from '@/components/learn/GuidedTour';
 import { Target, FileText, Clock, X, Check, Lock, Crown, Sparkles, Flame, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -74,6 +75,14 @@ export default function LearningDashboard() {
   });
 
   const showPromoCard = isCspOrCr && hasThreeExamPassingStreak && !promoDismissed;
+
+  // Readiness for the Jour J band: average of the last 3 mock-exam scores vs. the 80% pass bar
+  const readinessPercent = mockExams.length > 0
+    ? Math.round(
+        (mockExams.slice(0, 3).reduce((sum, e) => sum + e.score / (e.totalQuestions || 40), 0) /
+          Math.min(3, mockExams.length)) * 100
+      )
+    : null;
 
   const handleUpgradeGoal = async () => {
     if (!currentGoal) return;
@@ -156,6 +165,15 @@ export default function LearningDashboard() {
             variants={{ hidden: { opacity: 0 }, visible: { opacity: 1, transition: { staggerChildren: 0.06 } } }}
             className="flex-1 min-w-0"
           >
+            {/* ─── Jour J band: exam-date countdown + readiness ring ─── */}
+            <motion.div variants={{ hidden: { opacity: 0, y: 16 }, visible: { opacity: 1, y: 0 } }}>
+              <JourJBand
+                examDate={userProfile?.exam_date ?? null}
+                readiness={readinessPercent}
+                onSaveDate={async (d) => { await saveProfile({ exam_date: d }); }}
+              />
+            </motion.div>
+
             {/* ─── User Profile Card + Inline Stats (mobile) ─── */}
             <motion.div variants={{ hidden: { opacity: 0, y: 16 }, visible: { opacity: 1, y: 0 } }} className="mb-4 sm:mb-6 bg-[var(--dash-card)] rounded-2xl border border-[var(--dash-card-border)] shadow-[0_8px_30px_-12px_rgba(0,85,164,0.12)] relative overflow-hidden">
               {/* Tricolor hairline */}

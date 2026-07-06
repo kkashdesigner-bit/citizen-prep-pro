@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/gociviqueui-71a4468b-44b4-44e8-8ac1-43fcdfb9f91b/fonts/fonts.css">
+<link rel="stylesheet" href="_ds/gociviqueui-71a4468b-44b4-44e8-8ac1-43fcdfb9f91b/_ds_bundle.css">
+<link rel="stylesheet" href="_ds/gociviqueui-71a4468b-44b4-44e8-8ac1-43fcdfb9f91b/styles.css">
+<style>
+  body { font-family:'Inter',system-ui,sans-serif; margin:0; background:hsl(216 33% 95%); }
+  .gc-row { transition:background .14s ease; }
+  .gc-row:hover { background:hsl(216 33% 95%); }
+  .gc-pill { transition:transform .14s ease, box-shadow .14s ease; }
+  .gc-pill:active { transform:scale(.985); }
+</style>
+</helmet>
+
+<div style="min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;">
+  <div style="width:100%; max-width:420px; min-height:760px; background:#fff; border-radius:28px; box-shadow:0 14px 50px rgba(15,40,80,.16); overflow:hidden; display:flex; flex-direction:column;">
+
+    <!-- branded header block -->
+    <div style="background:hsl(209 100% 32%); padding:22px 22px 20px; color:#fff;">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <div style="display:flex; align-items:center; gap:9px;">
+          <span style="width:28px; height:28px; border-radius:8px; overflow:hidden; display:flex; box-shadow:0 1px 3px rgba(0,0,0,.25);"><i style="flex:1; background:#fff;"></i><i style="flex:1; background:rgba(255,255,255,.55);"></i><i style="flex:1; background:hsl(4 85% 57%);"></i></span>
+          <span style="font:700 18px 'Inter'; letter-spacing:-.02em;">GoCivique</span>
+        </div>
+        <span style="color:#fff; display:flex; opacity:.9; cursor:pointer;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span>
+      </div>
+      <div style="display:flex; align-items:center; gap:13px; margin-top:20px;">
+        <span style="width:52px; height:52px; border-radius:50%; background:hsl(280 58% 52%); color:#fff; display:flex; align-items:center; justify-content:center; font:700 20px 'Inter'; border:2.5px solid rgba(255,255,255,.4); flex:none;">R</span>
+        <div style="flex:1;">
+          <div style="font:700 17px 'Inter';">Rémi Laurent</div>
+          <div style="font:400 13px 'Inter'; opacity:.82; margin-top:1px;">Parcours Naturalisation</div>
+        </div>
+        <span style="padding:5px 11px; border-radius:999px; background:rgba(255,255,255,.18); font:600 11.5px 'Inter';">Premium</span>
+      </div>
+    </div>
+
+    <div style="flex:1; padding:14px 16px 0; display:flex; flex-direction:column;">
+      <!-- dashboard as featured block -->
+      <div class="gc-pill" style="display:flex; align-items:center; gap:14px; padding:16px; border-radius:18px; background:hsl(216 33% 96%); border:1px solid hsl(216 30% 90%); cursor:pointer;">
+        <span style="width:44px; height:44px; border-radius:13px; background:hsl(209 100% 32%); color:#fff; display:flex; align-items:center; justify-content:center; flex:none; box-shadow:0 6px 14px hsl(209 100% 32% / .30);"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg></span>
+        <span style="flex:1;">
+          <span style="display:block; font:700 16px 'Inter'; color:hsl(0 0% 12%);">Tableau de bord</span>
+          <span style="display:block; font:400 12.5px 'Inter'; color:hsl(0 0% 45%); margin-top:1px;">Votre espace personnel</span>
+        </span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="hsl(209 100% 32%)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+      </div>
+
+      <div style="display:flex; flex-direction:column; margin-top:14px;">
+        <div class="gc-row" style="display:flex; align-items:center; gap:15px; padding:15px 12px; border-radius:14px; cursor:pointer;">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="hsl(0 0% 28%)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+          <span style="flex:1; font:600 18px 'Inter'; color:hsl(0 0% 12%); letter-spacing:-.01em;">Examen blanc</span>
+        </div>
+        <div class="gc-row" style="display:flex; align-items:center; gap:15px; padding:15px 12px; border-radius:14px; cursor:pointer;">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="hsl(0 0% 28%)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+          <span style="flex:1; font:600 18px 'Inter'; color:hsl(0 0% 12%); letter-spacing:-.01em;">Comment ça marche</span>
+        </div>
+        <div class="gc-row" style="display:flex; align-items:center; gap:15px; padding:15px 12px; border-radius:14px; cursor:pointer;">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="hsl(0 0% 28%)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+          <span style="flex:1; font:600 18px 'Inter'; color:hsl(0 0% 12%); letter-spacing:-.01em;">Tarifs</span>
+        </div>
+      </div>
+
+      <div style="margin-top:auto; margin-left:-16px; margin-right:-16px; padding:16px 18px 22px; background:hsl(216 33% 97%); border-top:1px solid hsl(216 25% 91%);">
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="hsl(0 0% 50%)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+          <span style="font:600 11px 'Inter'; letter-spacing:.10em; color:hsl(0 0% 50%);">LANGUE</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <span style="padding:8px 15px; border-radius:11px; font:600 13px 'Inter'; background:hsl(209 100% 32%); color:#fff; box-shadow:0 4px 10px hsl(209 100% 32% / .25); cursor:pointer;">English</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">Français</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">العربية</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">Español</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">Português</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">中文</span>
+          <span style="padding:8px 15px; border-radius:11px; font:500 13px 'Inter'; background:#fff; border:1px solid hsl(216 25% 88%); color:hsl(0 0% 35%); cursor:pointer;">Türkçe</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>
