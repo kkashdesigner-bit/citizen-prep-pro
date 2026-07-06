@@ -21,6 +21,8 @@ import {
     ExternalLink, XCircle, Check, ChevronRight, Clock
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
+import ReferralSection from '@/components/ReferralSection';
+import { generateReferralCode } from '@/utils/referral';
 
 /* ─────────────── tier display config ─────────────── */
 const TIER_CONFIG = {
@@ -490,6 +492,13 @@ export default function SettingsPage() {
                                 </div>
                             </TabsContent>
                         </Tabs>
+
+                        {/* Referral — moved here from the dashboard */}
+                        {user && (
+                            <div className="mt-6">
+                                <ReferralSection referralCode={generateReferralCode(user.id)} referralCount={0} />
+                            </div>
+                        )}
                     </motion.div>
                 </div>
             </main>

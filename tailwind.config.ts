@@ -147,6 +147,14 @@ export default {
 					'0%': { backgroundPosition: '0% 50%' },
 					'50%': { backgroundPosition: '100% 50%' },
 					'100%': { backgroundPosition: '0% 50%' }
+				},
+				'hero-drift': {
+					'0%, 100%': { transform: 'translate(0, 0) scale(1)' },
+					'50%': { transform: 'translate(36px, -20px) scale(1.08)' }
+				},
+				'hero-drift-reverse': {
+					'0%, 100%': { transform: 'translate(0, 0) scale(1)' },
+					'50%': { transform: 'translate(-42px, 24px) scale(1.05)' }
 				}
 			},
 			animation: {
@@ -166,7 +174,10 @@ export default {
 				'pulse-glow': 'pulse-glow 2s ease-in-out infinite',
 				'shine': 'shine 2.5s ease-in-out infinite',
 				'letter-pop': 'letter-pop 0.4s ease-out forwards',
-				'gradient-shift': 'gradient-shift 6s ease infinite'
+				'gradient-shift': 'gradient-shift 6s ease infinite',
+				'hero-drift': 'hero-drift 14s ease-in-out infinite',
+				'hero-drift-slow': 'hero-drift 22s ease-in-out infinite',
+				'hero-drift-reverse': 'hero-drift-reverse 18s ease-in-out infinite'
 			},
 			fontFamily: {
 				sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],

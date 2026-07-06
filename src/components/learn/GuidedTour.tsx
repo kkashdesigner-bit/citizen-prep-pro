@@ -5,12 +5,11 @@ import { HelpCircle, X, Map, ArrowRight, ArrowLeft } from 'lucide-react';
 type Step = { target: string; title: string; body: string };
 
 const STEPS: Step[] = [
-  { target: 'parcours', title: 'Suivez votre parcours', body: "Le cœur de l'app : avancez classe par classe (1→100) avec des leçons courtes et des quiz. Commencez ici." },
-  { target: 'exam', title: 'Passez un examen blanc', body: "Testez-vous en conditions réelles : 40 questions, 45 minutes, seuil de réussite à 80%." },
-  { target: 'revision', title: 'Révisez chaque jour', body: "La révision intelligente vous redonne les questions que vous êtes sur le point d'oublier." },
+  { target: 'today', title: 'Votre plan du jour', body: "Trois actions quotidiennes : la question du jour, votre prochaine leçon et vos erreurs à corriger. Terminez-les chaque jour pour progresser." },
+  { target: 'parcours', title: 'Suivez votre parcours', body: "Le cœur de l'app : avancez classe par classe (1→100) avec des leçons courtes et des quiz. Reprenez ici où vous en êtes." },
+  { target: 'revision', title: 'Révisez vos erreurs', body: "La révision ciblée vous redonne les questions que vous avez ratées — le moyen le plus rapide d'élever votre score." },
   { target: 'categories', title: 'Ciblez vos points faibles', body: "L'entraînement par thème (Premium) vous fait progresser là où vous en avez le plus besoin." },
-  { target: 'progress', title: 'Suivez votre progression', body: "Votre taux de réussite, votre série et votre maîtrise par domaine, au même endroit." },
-  { target: 'checklist', title: 'Cochez vos premiers pas', body: "Cette liste vous guide étape par étape pour bien démarrer. Validez-les une par une !" },
+  { target: 'exam', title: 'Passez un examen blanc', body: "Testez-vous en conditions réelles : 40 questions, 45 minutes, seuil de réussite à 80%." },
 ];
 
 const STORAGE_KEY = 'gocivique_tour_v1_done';
