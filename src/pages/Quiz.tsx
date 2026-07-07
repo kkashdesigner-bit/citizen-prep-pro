@@ -16,11 +16,12 @@ import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import ExamBottomBar from '@/components/exam/ExamBottomBar';
+import KeyCap from '@/components/exam/KeyCap';
 import { useExamShortcuts } from '@/hooks/useExamShortcuts';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 
 import { Progress } from '@/components/ui/progress';
-import { ChevronLeft, ChevronRight, Flag, CheckCircle, SkipForward, BookmarkCheck, X, AlertTriangle, Zap, ZapOff } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flag, CheckCircle, SkipForward, BookmarkCheck, X, AlertTriangle, Zap, ZapOff, Keyboard } from 'lucide-react';
 import Logo from '@/components/Logo';
 
 export interface QuizError {
@@ -607,6 +608,7 @@ export default function Quiz() {
                   showFeedback={showFeedback}
                   showTranslateButton={true}
                   allowFreeTranslate={false}
+                  showKeyHints={true}
                 />
               </div>
             </div>
@@ -663,9 +665,30 @@ export default function Quiz() {
               )}
             </div>
 
-            {/* Keyboard hints + auto-advance toggle (desktop) */}
-            <div className="hidden sm:flex items-center justify-between mt-3">
-              <p className="text-[11px] text-muted-foreground tracking-wide">{t('quiz.kbdHint')}</p>
+            {/* Keyboard shortcuts legend + auto-advance toggle (desktop) */}
+            <div className="hidden sm:flex items-center justify-between gap-3 mt-3 flex-wrap rounded-xl border border-border/50 bg-card/60 px-3 py-2">
+              <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-primary">
+                  <Keyboard className="h-3.5 w-3.5" />
+                  {t('quiz.kbd.title')}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <KeyCap>A</KeyCap><KeyCap>D</KeyCap>
+                  <span className="ml-0.5 font-medium">{t('quiz.kbd.answer')}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <KeyCap>←</KeyCap><KeyCap>→</KeyCap>
+                  <span className="ml-0.5 font-medium">{t('quiz.kbd.nav')}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <KeyCap>↵</KeyCap>
+                  <span className="ml-0.5 font-medium">{t('quiz.kbd.next')}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <KeyCap>F</KeyCap>
+                  <span className="ml-0.5 font-medium">{t('quiz.kbd.flag')}</span>
+                </span>
+              </div>
               <button
                 onClick={toggleAutoAdvance}
                 aria-pressed={autoAdvance}

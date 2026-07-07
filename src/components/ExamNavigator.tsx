@@ -1,4 +1,6 @@
-import { CircleDot } from 'lucide-react';
+import { CircleDot, Keyboard } from 'lucide-react';
+import KeyCap from '@/components/exam/KeyCap';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 interface ExamNavigatorProps {
     totalQuestions: number;
@@ -17,6 +19,7 @@ export default function ExamNavigator({
     flagged,
     onJump,
 }: ExamNavigatorProps) {
+    const { t } = useLanguage();
     const answeredCount = Object.keys(answers).length;
     const flaggedCount = flagged.size;
     const remainingCount = totalQuestions - answeredCount;
@@ -104,14 +107,34 @@ export default function ExamNavigator({
                 </div>
             </div>
 
-            {/* Study Tip */}
-            <div className="rounded-xl bg-blue-50 border border-blue-100 p-4">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-primary mb-2 flex items-center gap-1.5">
-                    💡 Conseil
+            {/* Keyboard shortcuts reference — persistent on desktop */}
+            <div className="rounded-xl bg-blue-50/70 border border-blue-100 dark:bg-blue-950/30 dark:border-blue-900 p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-primary mb-3 flex items-center gap-1.5">
+                    <Keyboard className="h-3.5 w-3.5" />
+                    {t('quiz.kbd.title')}
                 </p>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                    Respirez profondément et lisez chaque question attentivement. Marquez les questions dont vous n'êtes pas sûr(e), puis revenez-y à la fin.
-                </p>
+                <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                    <li className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{t('quiz.kbd.answer')}</span>
+                        <span className="flex items-center gap-1">
+                            <KeyCap>A</KeyCap><span className="text-muted-foreground">–</span><KeyCap>D</KeyCap>
+                            <span className="text-muted-foreground mx-0.5">/</span>
+                            <KeyCap>1</KeyCap><span className="text-muted-foreground">–</span><KeyCap>4</KeyCap>
+                        </span>
+                    </li>
+                    <li className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{t('quiz.kbd.next')}</span>
+                        <span className="flex items-center gap-1"><KeyCap>↵</KeyCap><KeyCap>→</KeyCap></span>
+                    </li>
+                    <li className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{t('quiz.kbd.prev')}</span>
+                        <KeyCap>←</KeyCap>
+                    </li>
+                    <li className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{t('quiz.kbd.flag')}</span>
+                        <KeyCap>F</KeyCap>
+                    </li>
+                </ul>
             </div>
         </div>
     );
