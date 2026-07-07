@@ -1,19 +1,21 @@
 import { useEffect, useState, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import SEOHead from '@/components/SEOHead';
+import Logo from '@/components/Logo';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { CATEGORY_LABELS, ExamResult } from '@/lib/types';
 import SubscriptionGate from '@/components/SubscriptionGate';
-import Header from '@/components/Header';
+import PostQuizNudge from '@/components/PostQuizNudge';
 import { useParcours } from '@/hooks/useParcours';
 import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
-import { ArrowRight, Scale, Landmark, HeartHandshake, LayoutDashboard, RotateCcw, AlertTriangle, Medal, Check, X, ChevronUp, ChevronDown, ChevronRight } from 'lucide-react';
 import { fireConfetti } from '@/lib/confetti';
-import PostQuizNudge from '@/components/PostQuizNudge';
+import {
+    ArrowRight, RotateCcw, AlertTriangle, Check, X, ChevronDown, ChevronUp,
+    ChevronRight, Share2, LayoutDashboard, Clock, Crown,
+} from 'lucide-react';
 
-const passImage = '/examen-civique-resultat-passe.jpg';
-const failImage = '/examen-civique-resultat-nonpasse.jpg';
 interface QuizError {
     questionText: string;
     options: string[];
@@ -23,320 +25,394 @@ interface QuizError {
     explanation: string;
 }
 
+const RING_R = 62;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+/** Animated score ring with the red 80% pass notch — same visual language as the Jour J band. */
+function ScoreRing({ percent, passed }: { percent: number; passed: boolean }) {
+    const [displayed, setDisplayed] = useState(0);
+    useEffect(() => {
+        let raf = 0;
+        const start = performance.now();
+        const tick = (now: number) => {
+            const p = Math.min(1, (now - start) / 1100);
+            setDisplayed(Math.round(percent * (1 - Math.pow(1 - p, 3))));
+            if (p < 1) raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(raf);
+    }, [percent]);
+
+    return (
+        <div className="relative h-40 w-40" role="img" aria-label={`Score ${percent}%`}>
+            <svg viewBox="0 0 148 148" className="h-full w-full -rotate-90">
+                <circle cx="74" cy="74" r={RING_R} fill="none" stroke="#EDF1F7" strokeWidth="11" />
+                <motion.circle
+                    cx="74" cy="74" r={RING_R} fill="none"
+                    stroke={passed ? '#10B981' : '#0055A4'}
+                    strokeWidth="11" strokeLinecap="round"
+                    strokeDasharray={RING_CIRC}
+                    initial={{ strokeDashoffset: RING_CIRC }}
+                    animate={{ strokeDashoffset: RING_CIRC * (1 - Math.min(percent, 100) / 100) }}
+                    transition={{ duration: 1.1, ease: 'easeOut', delay: 0.2 }}
+                />
+                {/* 80% pass notch */}
+                <line
+                    x1="74" y1="5" x2="74" y2="19"
+                    stroke="#EF4135" strokeWidth="4" strokeLinecap="round"
+                    transform="rotate(288 74 74)"
+                />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className={`text-4xl font-extrabold tabular-nums tracking-tight ${passed ? 'text-emerald-600' : 'text-slate-900'}`}>
+                    {displayed}%
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Objectif 80 %</span>
+            </div>
+        </div>
+    );
+}
+
+const item = { hidden: { opacity: 0, y: 18 }, visible: { opacity: 1, y: 0 } };
+
 export default function Results() {
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
     const { t, language } = useLanguage();
     const { user } = useAuth();
     const { isStandardOrAbove } = useSubscription();
+    const { classes } = useParcours();
+
     const [result, setResult] = useState<ExamResult | null>(null);
     const [errors, setErrors] = useState<QuizError[]>([]);
     const [showErrors, setShowErrors] = useState(false);
     const [showGate, setShowGate] = useState(false);
     const [gateTier, setGateTier] = useState<'standard' | 'premium'>('premium');
     const [showNudge, setShowNudge] = useState(false);
-    const errorsRef = useRef<HTMLDivElement>(null);
     const [classId, setClassId] = useState<string | null>(null);
-    const { classes } = useParcours();
+    const errorsRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         const stored = sessionStorage.getItem('quizResults');
-        if (stored) {
-            const parsed = JSON.parse(stored);
-            setResult(parsed);
-            const storedErrors = sessionStorage.getItem('quizErrors');
-            if (storedErrors) setErrors(JSON.parse(storedErrors));
-            const storedClassId = sessionStorage.getItem('quizClassId');
-            if (storedClassId) setClassId(storedClassId);
-            // Celebrate a pass with a tricolore confetti burst 🎉
-            if (parsed?.passed) {
-                setTimeout(() => fireConfetti(), 400);
-            }
-            // Show upgrade nudge at peak motivation for engaged free users
-            const nudgeDismissed = sessionStorage.getItem('nudgeDismissed');
-            const score = parsed?.totalQuestions > 0
-                ? Math.round((parsed.score / parsed.totalQuestions) * 100) : 0;
-            if (!nudgeDismissed && score >= 65) {
-                setTimeout(() => setShowNudge(true), 2500);
-            }
-        } else {
-            navigate('/');
-        }
+        if (!stored) { navigate('/'); return; }
+        const parsed = JSON.parse(stored);
+        setResult(parsed);
+        const storedErrors = sessionStorage.getItem('quizErrors');
+        if (storedErrors) setErrors(JSON.parse(storedErrors));
+        const storedClassId = sessionStorage.getItem('quizClassId');
+        if (storedClassId) setClassId(storedClassId);
+        if (parsed?.passed) setTimeout(() => fireConfetti(), 500);
+        const nudgeDismissed = sessionStorage.getItem('nudgeDismissed');
+        const pct = parsed?.totalQuestions > 0 ? Math.round((parsed.score / parsed.totalQuestions) * 100) : 0;
+        if (!nudgeDismissed && pct >= 65) setTimeout(() => setShowNudge(true), 2500);
     }, [navigate]);
+
+    const clearSession = () => {
+        sessionStorage.removeItem('quizResults');
+        sessionStorage.removeItem('quizErrors');
+        sessionStorage.removeItem('quizClassId');
+    };
 
     const handleToggleErrors = () => {
         setShowErrors(prev => !prev);
-        if (!showErrors) {
-            setTimeout(() => errorsRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+        if (!showErrors) setTimeout(() => errorsRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+    };
+
+    const handleShare = async () => {
+        if (!result) return;
+        const pct = result.totalQuestions > 0 ? Math.round((result.score / result.totalQuestions) * 100) : 0;
+        const text = (result.passed
+            ? t('results.shareTextPass').replace('{score}', String(pct))
+            : t('results.shareTextFail')) + ' https://gocivique.fr';
+        if (navigator.share) {
+            try { await navigator.share({ text }); } catch { /* user cancelled */ }
+        } else {
+            window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
         }
+    };
+
+    const handleRetake = () => {
+        const storedIds = sessionStorage.getItem('quizQuestionIds');
+        const storedMode = sessionStorage.getItem('quizMode') || 'exam';
+        clearSession();
+        sessionStorage.removeItem('quizQuestionIds');
+        sessionStorage.removeItem('quizMode');
+        if (storedIds) sessionStorage.setItem('retakeQuestionIds', storedIds);
+        navigate(`/quiz?mode=${storedMode}&retake=1`);
     };
 
     if (!result) return null;
 
     const scorePercent = result.totalQuestions > 0 ? Math.round((result.score / result.totalQuestions) * 100) : 0;
-    // Anonymous visitor who just finished the free demo exam → show score, gate the review behind sign-up.
+    const neededCorrect = Math.ceil(result.totalQuestions * 0.8);
+    const missingCorrect = Math.max(0, neededCorrect - result.score);
+    const minutes = Math.floor((result.timeSpent || 0) / 60);
+    const seconds = (result.timeSpent || 0) % 60;
     const isGuestDemo = !user && typeof sessionStorage !== 'undefined' && sessionStorage.getItem('quizMode') === 'demo';
+
     const entries = result.categoryBreakdown ? Object.entries(result.categoryBreakdown) : [];
-    const primaryColor = "#135bec";
-    const accentRed = "#ef4444";
+    const catName = (cat: string) =>
+        CATEGORY_LABELS[language as keyof typeof CATEGORY_LABELS]?.[cat as keyof typeof CATEGORY_LABELS.fr] || cat;
+    const weakest = entries
+        .filter(([, d]) => d.total > 0)
+        .sort((a, b) => (a[1].correct / a[1].total) - (b[1].correct / b[1].total))[0];
+
     const currentClass = classId ? classes.find(c => c.id === classId) : null;
     const nextClass = currentClass ? classes.find(c => c.class_number === currentClass.class_number + 1) : null;
 
+    // One primary action, chosen by situation
+    const primary = isGuestDemo
+        ? { label: t('results.saveProgress'), icon: <ArrowRight className="h-5 w-5" />, run: () => navigate('/auth?redirect=/results') }
+        : !result.passed && errors.length > 0
+        ? { label: `Revoir mes ${errors.length} erreurs`, icon: <AlertTriangle className="h-5 w-5" />, run: handleToggleErrors }
+        : nextClass
+        ? { label: `Classe suivante (${nextClass.class_number})`, icon: <ChevronRight className="h-5 w-5" />, run: () => { clearSession(); navigate(`/parcours/classe/${nextClass.id}`); } }
+        : { label: 'Nouvel examen blanc', icon: <ArrowRight className="h-5 w-5" />, run: () => { clearSession(); navigate('/quiz?mode=exam'); } };
+
     return (
-        <div className="min-h-screen bg-[#f6f6f8] text-slate-900 font-sans flex flex-col overflow-x-hidden">
+        <div className="min-h-screen bg-[#F7F9FC] text-slate-900">
             <SEOHead noindex />
-            <style>{`
- .font-display { font-family: 'Lexend', sans-serif; }
- .confetti-bg {
- background-image: 
- radial-gradient(circle at 20% 30%, #135bec 2px, transparent 2px),
- radial-gradient(circle at 80% 10%, #ef4444 2px, transparent 2px),
- radial-gradient(circle at 50% 50%, #135bec 3px, transparent 3px),
- radial-gradient(circle at 10% 80%, #ef4444 2px, transparent 2px),
- radial-gradient(circle at 90% 70%, #135bec 2px, transparent 2px),
- radial-gradient(circle at 30% 90%, #ef4444 3px, transparent 3px);
- background-size: 200px 200px;
- }
- .tricolor-fill {
- background: linear-gradient(90deg, #135bec 0%, #135bec 33%, #ffffff 33%, #ffffff 66%, #ef4444 66%, #ef4444 100%);
- }
- `}</style>
 
-            {/* Kept Original Header from the app framework */}
-            <Header />
+            {/* Minimal top bar — full focus on the result */}
+            <header className="sticky top-0 z-40 border-b border-[#E6EAF0] bg-white/90 backdrop-blur">
+                <div className="mx-auto flex h-14 max-w-2xl items-center justify-between px-4">
+                    <Logo size="sm" />
+                    <button
+                        onClick={() => { if (isGuestDemo) { navigate('/auth?redirect=/results'); return; } clearSession(); navigate('/learn'); }}
+                        className="flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold text-[#0055A4] transition-colors hover:bg-[#0055A4]/5"
+                    >
+                        <LayoutDashboard className="h-4 w-4" />
+                        {isGuestDemo ? t('results.saveProgress') : 'Tableau de bord'}
+                    </button>
+                </div>
+            </header>
 
-            <main className="flex flex-1 justify-center py-6 px-4 lg:px-0">
-                <div className="flex flex-col max-w-[1000px] flex-1 gap-8 w-full mt-4">
-                    <section className={`relative overflow-hidden rounded-2xl sm:rounded-[2.5rem] shadow-2xl ${result.passed ? 'bg-gradient-to-br from-emerald-50 to-blue-50' : 'bg-gradient-to-br from-red-50 to-slate-100'}`}>
-                        <div className="relative z-10 flex flex-col items-center px-5 py-8 sm:px-10 sm:py-12 lg:px-16 lg:py-14">
-                            <span className={`px-6 py-2 ${result.passed ? 'bg-green-500' : 'bg-red-500'} text-white rounded-full text-sm font-black uppercase tracking-[0.2em] mb-6 sm:mb-8 shadow-lg`}>
-                                {result.passed ? 'Examen Réussi' : 'Examen Échoué'}
+            <motion.main
+                initial="hidden" animate="visible"
+                variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.08 } } }}
+                className="mx-auto max-w-2xl px-4 pb-20 pt-8"
+            >
+                {/* ─── Verdict ─── */}
+                <motion.section variants={item} className="relative overflow-hidden rounded-3xl border border-[#E6EAF0] bg-white shadow-[0_8px_30px_-12px_rgba(0,85,164,0.12)]">
+                    <div aria-hidden className="absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r from-[#0055A4] via-white to-[#EF4135] opacity-80" />
+                    <div className="flex flex-col items-center px-6 py-10 text-center">
+                        <span className={`mb-6 rounded-full px-5 py-1.5 text-xs font-black uppercase tracking-[0.18em] text-white ${result.passed ? 'bg-emerald-500' : 'bg-amber-500'}`}>
+                            {result.passed ? t('results.badgePass') : t('results.trainingNeeded')}
+                        </span>
+
+                        <ScoreRing percent={scorePercent} passed={result.passed} />
+
+                        <h1 className="mt-6 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                            {result.passed ? t('results.congratulations') : t('results.tooBad')}
+                        </h1>
+                        <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-500">
+                            {result.passed
+                                ? t('results.abovePassBar')
+                                : t('results.gapToPass').replace('{n}', String(missingCorrect))}
+                        </p>
+
+                        <div className="mt-6 flex items-center gap-6 text-sm font-semibold text-slate-500">
+                            <span className="tabular-nums">
+                                <span className={`text-lg font-extrabold ${result.passed ? 'text-emerald-600' : 'text-slate-900'}`}>{result.score}</span>
+                                /{result.totalQuestions}
                             </span>
-
-                            <div className="flex flex-col items-center gap-6 sm:gap-8 lg:flex-row lg:gap-14 w-full justify-center">
-                                {/* Mascot image */}
-                                <div className="relative shrink-0">
-                                    <img
-                                        src={result.passed ? passImage : failImage}
-                                        alt={result.passed ? 'examen-civique réussite mascotte' : 'examen-civique échec mascotte'}
-                                        className="w-48 h-48 sm:w-64 sm:h-64 object-cover rounded-3xl shadow-xl"
-                                    />
-                                    {/* Score badge overlay */}
-                                    <div className={`absolute -bottom-3 -right-3 sm:-bottom-4 sm:-right-4 ${result.passed ? 'bg-emerald-500' : 'bg-red-500'} text-white rounded-2xl px-4 py-2 sm:px-5 sm:py-3 shadow-lg`}>
-                                        <span className="block text-2xl sm:text-4xl font-black font-display tracking-tighter leading-none">{scorePercent}%</span>
-                                        <span className="block text-[8px] sm:text-[10px] font-bold uppercase tracking-widest opacity-80">Score</span>
-                                    </div>
-                                </div>
-
-                                {/* Text content */}
-                                <div className="text-center lg:text-left max-w-md">
-                                    <h1 className={`text-3xl sm:text-5xl lg:text-6xl font-black mb-3 sm:mb-5 font-display leading-tight ${result.passed ? 'text-emerald-700' : 'text-red-600'}`}>
-                                        {result.passed ? t('results.congratulations') : t('results.tooBad')}
-                                    </h1>
-                                    <p className="text-slate-600 text-sm sm:text-lg font-medium leading-relaxed">
-                                        {result.passed
-                                            ? "Bravo ! Continuez comme ça, vous progressez bien vers votre objectif."
-                                            : "Vous n'avez pas atteint le score nécessaire. Continuez à vous entraîner !"
-                                        }
-                                    </p>
-                                    <div className="mt-6 sm:mt-8 flex flex-wrap gap-4 justify-center lg:justify-start">
-                                        <button
-                                            onClick={() => {
-                                                if (isGuestDemo) { navigate('/auth'); return; }
-                                                sessionStorage.removeItem('quizResults');
-                                                sessionStorage.removeItem('quizErrors');
-                                                sessionStorage.removeItem('quizClassId');
-                                                navigate('/learn');
-                                            }}
-                                            className="bg-[#135bec] text-white py-4 px-10 rounded-2xl font-black flex items-center gap-4 hover:scale-105 transition-all shadow-xl"
-                                        >
-                                            <span>{isGuestDemo ? 'Créer un compte gratuit' : 'Retourner au Tableau de Bord'}</span>
-                                            <LayoutDashboard size={24} />
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                        <div className="lg:col-span-8 space-y-4">
-                            <div className="flex items-center justify-between px-2">
-                                <h3 className="text-xl font-black font-display italic text-slate-800">Résultats par catégorie</h3>
-                                <span className="bg-blue-100 text-[#135bec] text-xs font-bold px-3 py-1 rounded-full">
-                                    {entries.length} catégories
-                                </span>
-                            </div>
-
-                            <div className="bg-white rounded-2xl border-2 border-slate-100 shadow-lg overflow-hidden divide-y divide-slate-100">
-                                {entries.map(([cat, data], idx) => {
-                                    const catPercent = data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0;
-                                    const categoryName = CATEGORY_LABELS[language as keyof typeof CATEGORY_LABELS]?.[cat as keyof typeof CATEGORY_LABELS.fr] || cat;
-
-                                    let Icon = Landmark;
-                                    if (cat.toLowerCase().includes('valeur')) Icon = Scale;
-                                    if (cat.toLowerCase().includes('droit') || cat.toLowerCase().includes('devoir')) Icon = HeartHandshake;
-
-                                    return (
-                                        <div key={idx} className="flex items-center gap-3 sm:gap-4 px-4 sm:px-6 py-4 hover:bg-slate-50 transition-colors">
-                                            <div className="size-10 shrink-0 rounded-xl bg-blue-50 text-[#135bec] flex items-center justify-center">
-                                                <Icon size={20} />
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center justify-between mb-1.5">
-                                                    <h4 className="font-bold text-sm text-slate-800 truncate pr-2">{categoryName}</h4>
-                                                    <span className="text-sm font-black text-[#135bec] font-display shrink-0">{catPercent}%</span>
-                                                </div>
-                                                <div className="w-full bg-slate-100 rounded-full overflow-hidden h-2 border border-slate-200">
-                                                    <div className="h-full tricolor-fill rounded-full" style={{ width: `${catPercent}%` }}></div>
-                                                </div>
-                                            </div>
-                                            <span className="text-xs text-slate-400 font-bold shrink-0 hidden sm:block">{data.correct}/{data.total}</span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-
-                        <div className="lg:col-span-4 space-y-4">
-                            <h3 className="text-xl font-black px-1 font-display uppercase tracking-widest text-slate-400">Actions</h3>
-                            {isGuestDemo ? (
-                                <div className="rounded-[2rem] bg-gradient-to-br from-[#0055A4] to-[#1B6ED6] text-white p-6 shadow-xl">
-                                    <h4 className="text-lg font-black font-display mb-1 italic">Voir mes réponses corrigées</h4>
-                                    <p className="text-blue-100 text-xs mb-5 font-medium">Créez un compte gratuit pour débloquer la correction détaillée, les explications, et accéder à plus de 7 000 questions et des examens illimités.</p>
-                                    <button onClick={() => navigate('/auth')} className="w-full bg-white text-[#0055A4] py-3 rounded-xl font-black text-sm hover:scale-[1.02] transition-transform shadow-lg">
-                                        Créer un compte gratuit
-                                    </button>
-                                    <p className="text-[10px] text-blue-100/80 text-center mt-3">Sans carte bancaire · 3 jours d'essai</p>
-                                </div>
-                            ) : (<>
-                            {classId && (() => {
-                                const currentClass = classes.find(c => c.id === classId);
-                                const nextClass = currentClass ? classes.find(c => c.class_number === currentClass.class_number + 1) : null;
-                                return nextClass ? (
-                                    <button
-                                        onClick={() => { sessionStorage.removeItem('quizResults'); sessionStorage.removeItem('quizErrors'); sessionStorage.removeItem('quizClassId'); navigate(`/parcours/classe/${nextClass.id}`); }}
-                                        className="w-full bg-slate-100 text-slate-700 py-4 px-6 rounded-2xl font-bold flex items-center gap-4 hover:bg-slate-200 transition-all border-b-4 border-slate-300 active:border-b-0 active:translate-y-1"
-                                    >
-                                        <ChevronRight className="text-[#135bec]" />
-                                        Classe suivante ({nextClass.class_number})
-                                    </button>
-                                ) : null;
-                            })()}
-
-                            {!classId && (
-                                <button
-                                    onClick={() => { sessionStorage.removeItem('quizResults'); sessionStorage.removeItem('quizErrors'); navigate('/quiz?mode=exam'); }}
-                                    className="w-full bg-slate-100 text-slate-700 py-4 px-6 rounded-2xl font-bold flex items-center gap-4 hover:bg-slate-200 transition-all border-b-4 border-slate-300 active:border-b-0 active:translate-y-1"
-                                >
-                                    <ArrowRight className="text-[#135bec]" />
-                                    Lancer un nouvel Examen Blanc
-                                </button>
-                            )}
-
-                            <button
-                                onClick={() => {
-                                    const storedIds = sessionStorage.getItem('quizQuestionIds');
-                                    const storedMode = sessionStorage.getItem('quizMode') || 'exam';
-                                    sessionStorage.removeItem('quizResults');
-                                    sessionStorage.removeItem('quizErrors');
-                                    sessionStorage.removeItem('quizQuestionIds');
-                                    sessionStorage.removeItem('quizMode');
-                                    if (storedIds) {
-                                        sessionStorage.setItem('retakeQuestionIds', storedIds);
-                                    }
-                                    navigate(`/quiz?mode=${storedMode}&retake=1`);
-                                }}
-                                className="w-full border-2 border-slate-200 text-slate-600 py-4 px-6 rounded-2xl font-bold flex items-center gap-4 hover:bg-slate-50 transition-all border-b-4 border-slate-200 active:border-b-0 active:translate-y-1"
-                            >
-                                <RotateCcw className="text-[#ef4444]" />
-                                {t('results.retakeExam')}
-                            </button>
-
-                            {errors.length > 0 && (
-                                <button
-                                    onClick={handleToggleErrors}
-                                    className="w-full bg-slate-100 text-slate-700 py-4 px-6 rounded-2xl font-bold flex items-center gap-4 hover:bg-slate-200 transition-all border-b-4 border-slate-300 active:border-b-0 active:translate-y-1"
-                                >
-                                    <AlertTriangle className="text-yellow-500 fill-yellow-500" />
-                                    {showErrors ? 'Masquer mes erreurs' : 'Revoir mes erreurs'}
-                                    {showErrors ? <ChevronUp className="h-5 w-5 ml-auto text-slate-400" /> : <ChevronDown className="h-5 w-5 ml-auto text-slate-400" />}
-                                </button>
-                            )}
-
-                            <div className="mt-8 p-6 rounded-[2rem] bg-gradient-to-br from-slate-900 to-[#135bec] text-white relative overflow-hidden group">
-                                <div className="absolute top-0 right-0 p-2">
-                                    <Medal className="text-yellow-400 text-4xl opacity-30 w-12 h-12" />
-                                </div>
-                                <h4 className="text-lg font-black font-display mb-2 italic">Passez au Pass Premium</h4>
-                                <p className="text-slate-400 text-xs mb-6 font-medium">Débloquez 2000+ questions et simulations d'entretiens.</p>
-                                <button onClick={() => { setGateTier('premium'); setShowGate(true); }} className="w-full bg-white text-[#135bec] py-3 rounded-xl font-black text-sm hover:scale-[1.02] transition-transform shadow-xl">
-                                    Débloquer maintenant
-                                </button>
-                            </div>
-                            </>)}
+                            <span className="h-4 w-px bg-slate-200" aria-hidden />
+                            <span className="flex items-center gap-1.5 tabular-nums">
+                                <Clock className="h-4 w-4 text-slate-400" />
+                                {minutes}:{String(seconds).padStart(2, '0')}
+                            </span>
                         </div>
                     </div>
+                </motion.section>
 
-                    {/* ─── Error Review Section ─── */}
-                    {
-                        showErrors && errors.length > 0 && (
-                            <div ref={errorsRef} className="w-full mb-8 pt-6">
-                                <div className="rounded-[2.5rem] p-8 md:p-10 w-full bg-white border-2 border-slate-100 shadow-xl">
-                                    <h2 className="text-2xl font-black font-display text-slate-900 mb-6 flex items-center gap-3">
-                                        <AlertTriangle className="h-6 w-6 text-[#ef4444] fill-[#ef4444]" />
-                                        Vos erreurs ({errors.length})
-                                    </h2>
-                                    <div className="space-y-6">
-                                        {errors.map((err, idx) => (
-                                            <div key={idx} className="rounded-2xl bg-[#f6f6f8] p-6 border-l-4 border-[#ef4444] shadow-sm">
-                                                <p className="text-[10px] font-bold uppercase tracking-widest text-[#135bec] mb-2">{err.category}</p>
-                                                <p className="font-bold text-slate-900 text-lg mb-5">{err.questionText}</p>
-                                                <div className="space-y-3 mb-5">
-                                                    {err.options.map((opt, oi) => {
-                                                        const isSelected = opt.trim() === err.selectedAnswer.trim();
-                                                        const isCorrect = opt.trim() === err.correctAnswer.trim();
-                                                        let cls = 'border-slate-200 bg-white text-slate-600 ';
-                                                        if (isCorrect) cls = 'border-green-200 bg-green-50 text-green-700 ring-1 ring-green-500';
-                                                        else if (isSelected) cls = 'border-red-200 bg-red-50 text-red-600 ring-1 ring-red-500';
-                                                        return (
-                                                            <div key={oi} className={`flex items-center gap-3 p-4 rounded-xl border-2 text-sm font-bold ${cls} transition-colors`}>
-                                                                <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${isCorrect ? 'bg-green-100 ' : isSelected ? 'bg-red-100 ' : 'bg-slate-100 '}`}>
-                                                                    {String.fromCharCode(65 + oi)}
-                                                                </span>
-                                                                {opt}
-                                                                {isCorrect && <Check className="h-5 w-5 ml-auto text-green-600 " strokeWidth={3} />}
-                                                                {isSelected && !isCorrect && <X className="h-5 w-5 ml-auto text-red-500 " strokeWidth={3} />}
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                                {err.explanation && (
-                                                    <p className="text-sm text-[#135bec] bg-blue-50 rounded-xl p-4 border border-blue-100 font-medium">
-                                                        💡 {err.explanation}
-                                                    </p>
+                {/* ─── Primary action ─── */}
+                <motion.div variants={item} className="mt-4">
+                    <button
+                        onClick={primary.run}
+                        className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0055A4] text-base font-extrabold text-white shadow-[0_10px_30px_-10px_rgba(0,85,164,0.5)] transition-all hover:bg-[#1B6ED6] active:scale-[0.99]"
+                    >
+                        {primary.label}
+                        {primary.icon}
+                    </button>
+                </motion.div>
+
+                {/* ─── Guest hook ─── */}
+                {isGuestDemo && (
+                    <motion.section variants={item} className="mt-4 rounded-3xl bg-gradient-to-br from-[#0055A4] to-[#1B6ED6] p-6 text-white shadow-[0_10px_30px_-10px_rgba(0,85,164,0.5)]">
+                        {weakest && (
+                            <p className="mb-3 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-sm font-bold">
+                                {t('results.guestHook').replace('{cat}', String(catName(weakest[0]))).replace('{score}', String(scorePercent))}
+                            </p>
+                        )}
+                        <p className="text-sm text-blue-100">
+                            Créez un compte gratuit pour débloquer la correction détaillée, les explications, et plus de 7 000 questions.
+                        </p>
+                        <button
+                            onClick={() => navigate('/auth?redirect=/results')}
+                            className="mt-4 h-12 w-full rounded-xl bg-white text-sm font-extrabold text-[#0055A4] transition-transform hover:scale-[1.01]"
+                        >
+                            {t('results.saveProgress')}
+                        </button>
+                        <p className="mt-2.5 text-center text-[11px] text-blue-100/80">Sans carte bancaire</p>
+                    </motion.section>
+                )}
+
+                {/* ─── Category breakdown ─── */}
+                {entries.length > 0 && (
+                    <motion.section variants={item} className="mt-4 rounded-3xl border border-[#E6EAF0] bg-white p-6 shadow-sm">
+                        <h2 className="mb-5 text-sm font-extrabold uppercase tracking-widest text-slate-400">Résultats par thème</h2>
+                        <div className="space-y-4">
+                            {entries.map(([cat, data], idx) => {
+                                const pct = data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0;
+                                const isWeakest = weakest && cat === weakest[0] && pct < 80;
+                                const barColor = pct >= 80 ? '#10B981' : pct >= 60 ? '#0055A4' : '#EF4135';
+                                return (
+                                    <div key={cat}>
+                                        <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                                            <span className="flex items-center gap-2 truncate text-sm font-bold text-slate-700">
+                                                {catName(cat)}
+                                                {isWeakest && (
+                                                    <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#EF4135]">
+                                                        Point faible
+                                                    </span>
                                                 )}
-                                            </div>
-                                        ))}
+                                            </span>
+                                            <span className="shrink-0 text-sm font-extrabold tabular-nums" style={{ color: barColor }}>
+                                                {pct}% <span className="font-semibold text-slate-300">· {data.correct}/{data.total}</span>
+                                            </span>
+                                        </div>
+                                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                                            <motion.div
+                                                className="h-full rounded-full"
+                                                style={{ backgroundColor: barColor }}
+                                                initial={{ width: 0 }}
+                                                animate={{ width: `${pct}%` }}
+                                                transition={{ duration: 0.7, ease: 'easeOut', delay: 0.3 + idx * 0.08 }}
+                                            />
+                                        </div>
                                     </div>
-                                </div>
-                            </div>
-                        )
-                    }
-
-                    <footer className="my-8 text-center pb-8 border-t border-slate-200 pt-8">
-                        <p className="text-slate-400 text-sm font-bold tracking-tight">© 2026 GoCivique. Préparation citoyenne moderne.</p>
-                        <div className="flex justify-center gap-8 mt-6">
-                            <a className="text-slate-400 hover:text-[#135bec] transition-colors text-[10px] uppercase tracking-[0.2em] font-black cursor-pointer">Confidentialité</a>
-                            <a className="text-slate-400 hover:text-[#135bec] transition-colors text-[10px] uppercase tracking-[0.2em] font-black cursor-pointer">Conditions</a>
-                            <a className="text-slate-400 hover:text-[#135bec] transition-colors text-[10px] uppercase tracking-[0.2em] font-black cursor-pointer">Contact</a>
+                                );
+                            })}
                         </div>
-                    </footer>
-                </div>
-            </main>
+                    </motion.section>
+                )}
 
-            {showGate && <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} />}
+                {/* ─── Secondary actions ─── */}
+                {!isGuestDemo && (
+                    <motion.section variants={item} className="mt-4 grid grid-cols-2 gap-3">
+                        <button
+                            onClick={() => { clearSession(); navigate('/quiz?mode=exam'); }}
+                            className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-[#E6EAF0] bg-white text-sm font-bold text-slate-700 transition-colors hover:border-[#0055A4]/40 hover:text-[#0055A4]"
+                        >
+                            <ArrowRight className="h-4 w-4 text-[#0055A4]" /> Nouvel examen
+                        </button>
+                        <button
+                            onClick={handleRetake}
+                            className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-[#E6EAF0] bg-white text-sm font-bold text-slate-700 transition-colors hover:border-[#0055A4]/40 hover:text-[#0055A4]"
+                        >
+                            <RotateCcw className="h-4 w-4 text-[#EF4135]" /> {t('results.retakeExam')}
+                        </button>
+                        <button
+                            onClick={handleShare}
+                            className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/60 text-sm font-bold text-emerald-700 transition-colors hover:bg-emerald-50"
+                        >
+                            <Share2 className="h-4 w-4" /> {t('results.share')}
+                        </button>
+                        {errors.length > 0 ? (
+                            <button
+                                onClick={handleToggleErrors}
+                                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/60 text-sm font-bold text-amber-700 transition-colors hover:bg-amber-50"
+                            >
+                                <AlertTriangle className="h-4 w-4" />
+                                {errors.length} erreur{errors.length > 1 ? 's' : ''}
+                                {showErrors ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                            </button>
+                        ) : (
+                            <button
+                                onClick={() => { clearSession(); navigate('/learn'); }}
+                                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-[#E6EAF0] bg-white text-sm font-bold text-slate-700 transition-colors hover:border-[#0055A4]/40 hover:text-[#0055A4]"
+                            >
+                                <LayoutDashboard className="h-4 w-4 text-[#0055A4]" /> Tableau de bord
+                            </button>
+                        )}
+                    </motion.section>
+                )}
+
+                {/* ─── Error review ─── */}
+                {showErrors && errors.length > 0 && (
+                    <div ref={errorsRef} className="mt-6 space-y-4">
+                        <h2 className="flex items-center gap-2 px-1 text-sm font-extrabold uppercase tracking-widest text-slate-400">
+                            <AlertTriangle className="h-4 w-4 text-[#EF4135]" />
+                            Vos erreurs ({errors.length})
+                        </h2>
+                        {errors.map((err, idx) => (
+                            <motion.div
+                                key={idx}
+                                initial={{ opacity: 0, y: 14 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ delay: idx * 0.05 }}
+                                className="rounded-3xl border border-[#E6EAF0] bg-white p-5 shadow-sm"
+                            >
+                                <p className="mb-1.5 text-[10px] font-black uppercase tracking-widest text-[#0055A4]">{catName(err.category)}</p>
+                                <p className="mb-4 text-base font-bold text-slate-900">{err.questionText}</p>
+                                <div className="mb-4 space-y-2">
+                                    {err.options.map((opt, oi) => {
+                                        const isSelected = opt.trim() === err.selectedAnswer.trim();
+                                        const isCorrect = opt.trim() === err.correctAnswer.trim();
+                                        return (
+                                            <div
+                                                key={oi}
+                                                className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold ${
+                                                    isCorrect ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                                    : isSelected ? 'border-red-300 bg-red-50 text-red-700'
+                                                    : 'border-slate-100 bg-white text-slate-500'
+                                                }`}
+                                            >
+                                                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-black ${
+                                                    isCorrect ? 'bg-emerald-100' : isSelected ? 'bg-red-100' : 'bg-slate-100'
+                                                }`}>
+                                                    {String.fromCharCode(65 + oi)}
+                                                </span>
+                                                <span className="min-w-0 flex-1">{opt}</span>
+                                                {isCorrect && <Check className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={3} />}
+                                                {isSelected && !isCorrect && <X className="h-4 w-4 shrink-0 text-red-500" strokeWidth={3} />}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                {err.explanation && (
+                                    <p className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-sm font-medium leading-relaxed text-[#0055A4]">
+                                        {err.explanation}
+                                    </p>
+                                )}
+                            </motion.div>
+                        ))}
+                    </div>
+                )}
+
+                {/* ─── Upsell (free users only) ─── */}
+                {user && !isStandardOrAbove && (
+                    <motion.section variants={item} className="mt-6 overflow-hidden rounded-3xl bg-slate-900 p-6 text-white">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h3 className="flex items-center gap-2 text-base font-extrabold">
+                                    <Crown className="h-4 w-4 text-amber-400" /> Passez en illimité
+                                </h3>
+                                <p className="mt-1 text-sm text-slate-400">
+                                    Examens blancs illimités, entraînement ciblé sur vos points faibles et révision de toutes vos erreurs.
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            onClick={() => { setGateTier('premium'); setShowGate(true); }}
+                            className="mt-4 h-11 w-full rounded-xl bg-white text-sm font-extrabold text-slate-900 transition-transform hover:scale-[1.01]"
+                        >
+                            Voir les offres
+                        </button>
+                    </motion.section>
+                )}
+            </motion.main>
+
+            {showGate && <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} context={result.passed ? 'exam_limit' : 'revision'} />}
 
             {showNudge && user && !isStandardOrAbove && !isGuestDemo && (
                 <PostQuizNudge

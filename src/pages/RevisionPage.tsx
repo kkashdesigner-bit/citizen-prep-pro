@@ -160,7 +160,7 @@ export default function RevisionPage() {
         </main>
       </div>
 
-      <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier="premium" featureLabel="Révision ciblée par thème" />
+      <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier="premium" featureLabel="Révision ciblée par thème" context="revision" />
     </div>
   );
 }

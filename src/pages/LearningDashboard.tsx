@@ -13,6 +13,7 @@ import ThemesGrid, { THEMES } from '@/components/learn/ThemesGrid';
 import MockExamBanner from '@/components/learn/MockExamBanner';
 import DashboardRightSidebar from '@/components/learn/DashboardRightSidebar';
 import OnboardingChecklist from '@/components/learn/OnboardingChecklist';
+import JourJBand from '@/components/learn/JourJBand';
 import GuidedTour from '@/components/learn/GuidedTour';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import NotificationBell from '@/components/notifications/NotificationBell';
@@ -44,6 +45,14 @@ export default function LearningDashboard() {
     e.passed || (e.score / (e.totalQuestions || 40)) >= 0.8
   );
   const showPromoCard = isCspOrCr && hasThreeExamPassingStreak && !promoDismissed;
+
+  // Readiness for the Jour J band: average of the last 3 mock-exam scores vs. the 80% pass bar
+  const readinessPercent = mockExams.length > 0
+    ? Math.round(
+        (mockExams.slice(0, 3).reduce((sum, e) => sum + e.score / (e.totalQuestions || 40), 0) /
+          Math.min(3, mockExams.length)) * 100
+      )
+    : null;
 
   const handleUpgradeGoal = async () => {
     if (!currentGoal) return;
@@ -161,6 +170,13 @@ export default function LearningDashboard() {
           <div className="mt-5 flex flex-col xl:flex-row gap-5">
             {/* ═══ Center column ═══ */}
             <div className="flex-1 min-w-0 flex flex-col gap-5">
+              {/* Jour J band — exam-date countdown (honest, prefecture-clock urgency) */}
+              <JourJBand
+                examDate={userProfile?.exam_date ?? null}
+                readiness={readinessPercent}
+                onSaveDate={async (d) => { await saveProfile({ exam_date: d }); }}
+              />
+
               {/* First-steps checklist (new users; self-dismissing) */}
               <div data-tour="checklist"><OnboardingChecklist stats={stats} /></div>
 
