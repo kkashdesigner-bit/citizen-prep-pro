@@ -4,6 +4,25 @@
 >
 > ⚠️ **Secrets policy:** never commit or paste credentials here. Secrets live in `.env` (gitignored), Vercel env vars, and Supabase.
 
+## ⚠️ MANDATORY SESSION HANDOFF (hard rule — owner works across multiple AI accounts)
+
+Sessions on different accounts have silently overridden each other's uncommitted
+code in this repo and broken working features. Non-negotiable protocol:
+
+1. **START: read [STATUS.md](STATUS.md) top entries, then run `git status`.**
+   Uncommitted changes are another session's live work — read every file in its
+   current on-disk state before editing it. Never rewrite a component blind:
+   check its current props/exports and every call site (`grep` its name) first.
+2. **END: leave a handoff.** Add a dated entry at the top of STATUS.md: what
+   changed, which files, what was verified (real typecheck = `npm run typecheck`,
+   NOT bare `tsc --noEmit` which checks nothing; build; browser), what is
+   mid-flight, gotchas, and any shared-state changes (test accounts, DB, ports).
+3. **END: commit to a local branch.** Never push `main` (auto-deploys to Vercel);
+   never leave finished work uncommitted overnight. Current integration branch:
+   `redesign/verre-lumiere-cockpit`.
+
+No handoff = the work didn't happen.
+
 ## What GoCivique is
 
 **GoCivique** (gocivique.fr) is a French civic exam preparation SaaS. Since 2026, immigrants in France must pass a civic knowledge exam (40 questions, 45 minutes, 80% pass threshold) for naturalization, the carte de résident, or the CSP. GoCivique coaches them with adaptive quizzes, structured learning paths (Parcours), and mock exams. Supports 6 languages: FR, EN, AR, ES, TR, PT.
