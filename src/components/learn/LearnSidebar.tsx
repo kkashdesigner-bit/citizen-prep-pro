@@ -126,16 +126,24 @@ export default function LearnSidebar() {
                 variants={{ hidden: { x: -16, opacity: 0 }, visible: { x: 0, opacity: 1 } }}
                 key={item.key}
                 onClick={() => navigate(item.path)}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all relative ${active
-                  ? 'bg-blue-500/10 text-[#0055A4] font-semibold'
-                  : 'text-[var(--dash-text-muted)] hover:bg-[var(--dash-surface)] hover:text-[var(--dash-text)]'
+                className={`group relative flex w-full items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium transition-all duration-300 ease-out ${active
+                  ? 'text-[#0055A4] font-semibold'
+                  : 'text-[var(--dash-text-muted)] hover:text-[var(--dash-text)]'
                   }`}
               >
                 {active && (
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-[#0055A4] rounded-r-full" />
+                  <motion.span
+                    layoutId="learn-nav-pill"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-full bg-gradient-to-r from-[#0055A4]/10 via-[#2E63E7]/10 to-[#6366F1]/10 border border-[#0055A4]/15 shadow-[0_4px_18px_-6px_rgba(0,85,164,0.3)]"
+                    aria-hidden
+                  />
                 )}
-                <Icon className={`h-5 w-5 transition-colors ${active ? 'text-[#0055A4]' : 'text-[var(--dash-text-muted)] group-hover:text-[var(--dash-text)]'}`} />
-                <span>{item.label}</span>
+                <Icon
+                  className={`relative z-10 h-5 w-5 transition-all duration-300 ease-out ${active ? 'text-[#0055A4]' : 'text-[var(--dash-text-muted)] group-hover:text-[var(--dash-text)]'}`}
+                  style={active ? { filter: 'drop-shadow(0 0 6px rgba(0,85,164,.45))' } : undefined}
+                />
+                <span className="relative z-10">{item.label}</span>
               </motion.button>
             );
           })}
@@ -150,16 +158,24 @@ export default function LearnSidebar() {
               <button
                 key={item.key}
                 onClick={() => navigate(item.path)}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all relative ${active
-                  ? 'bg-blue-500/10 text-[#0055A4] font-semibold'
-                  : 'text-[var(--dash-text-muted)] hover:bg-[var(--dash-surface)] hover:text-[var(--dash-text)]'
+                className={`group relative flex w-full items-center gap-3 rounded-full px-4 py-2 text-sm font-medium transition-all duration-300 ease-out ${active
+                  ? 'text-[#0055A4] font-semibold'
+                  : 'text-[var(--dash-text-muted)] hover:text-[var(--dash-text)]'
                   }`}
               >
                 {active && (
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-[#0055A4] rounded-r-full" />
+                  <motion.span
+                    layoutId="learn-nav-pill"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-full bg-gradient-to-r from-[#0055A4]/10 via-[#2E63E7]/10 to-[#6366F1]/10 border border-[#0055A4]/15 shadow-[0_4px_18px_-6px_rgba(0,85,164,0.3)]"
+                    aria-hidden
+                  />
                 )}
-                <Icon className={`h-5 w-5 transition-colors ${active ? 'text-[#0055A4]' : 'text-[var(--dash-text-muted)] group-hover:text-[var(--dash-text)]'}`} />
-                <span>{item.label}</span>
+                <Icon
+                  className={`relative z-10 h-5 w-5 transition-all duration-300 ease-out ${active ? 'text-[#0055A4]' : 'text-[var(--dash-text-muted)] group-hover:text-[var(--dash-text)]'}`}
+                  style={active ? { filter: 'drop-shadow(0 0 6px rgba(0,85,164,.45))' } : undefined}
+                />
+                <span className="relative z-10">{item.label}</span>
               </button>
             );
           })}

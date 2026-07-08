@@ -14,7 +14,7 @@ import { checkLoginAllowed, recordLoginAttempt, lockoutMessage } from '@/lib/aut
 import { signInSchema, signUpSchema, firstError } from '@/lib/validation';
 import Logo from '@/components/Logo';
 import { ArrowRight, Eye, EyeOff, Mail, Lock, User, ChevronLeft, Sparkles, Shield, BarChart3, CheckCircle2, RefreshCw } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 
 const AVATARS = Array.from({ length: 8 }, (_, i) => `/examen-civique-avatar-${i + 1}.webp`);
 

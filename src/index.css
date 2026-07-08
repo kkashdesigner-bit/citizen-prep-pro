@@ -81,6 +81,25 @@
     --dash-text: #1A1A1A;
     --dash-text-muted: rgba(26, 26, 26, 0.5);
     --dash-surface: #F5F7FA;
+
+    /* ═══ Verre & Lumière tokens (redesign 2026-07) ═══ */
+    --font-display: 'Lexend', var(--font-sans);
+    --vl-blue-1: #2E63E7;
+    --vl-blue-2: #0055A4;
+    --vl-indigo: #6366F1;
+    --vl-ciel: #38BDF8;
+    --vl-gold-1: #FFD98A;
+    --vl-gold-2: #F5A93F;
+    --vl-success: #059669;
+    --vl-night-1: #141C3A;
+    --vl-night-2: #0C1228;
+    --vl-ink: #101A36;
+    --vl-mut: #5A6580;
+    --vl-glass-bg: rgba(255, 255, 255, 0.62);
+    --vl-glass-brd: rgba(255, 255, 255, 0.85);
+    --vl-glass-highlight: rgba(255, 255, 255, 0.95);
+    /* multi-layer low-opacity colored shadow — never harsh black */
+    --vl-glass-shadow: 0 20px 40px -15px rgba(15, 23, 42, 0.06), 0 8px 20px -10px rgba(45, 70, 150, 0.12);
   }
 
   .dark {
@@ -150,6 +169,14 @@
     --dash-text: #F9FAFB;
     --dash-text-muted: rgba(249, 250, 251, 0.5);
     --dash-surface: #1F2937;
+
+    /* Verre & Lumière — dark variants */
+    --vl-ink: #EDF1FF;
+    --vl-mut: #9AA6C8;
+    --vl-glass-bg: rgba(20, 28, 58, 0.55);
+    --vl-glass-brd: rgba(255, 255, 255, 0.12);
+    --vl-glass-highlight: rgba(255, 255, 255, 0.08);
+    --vl-glass-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -181,6 +208,72 @@
 }
 
 @layer components {
+
+  /* ═══ Verre & Lumière (redesign 2026-07) ═══ */
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  /* Ambient light canvas — white-first with soft slate/blue tints (no harsh blacks) */
+  .vl-ambient {
+    background:
+      radial-gradient(120% 80% at 88% -10%, rgba(191, 211, 255, 0.5) 0%, transparent 55%),
+      radial-gradient(110% 70% at -15% 25%, rgba(220, 203, 255, 0.34) 0%, transparent 52%),
+      radial-gradient(90% 60% at 50% 115%, rgba(181, 230, 255, 0.4) 0%, transparent 55%),
+      linear-gradient(175deg, #FDFDFF 0%, #F6F8FE 100%);
+  }
+
+  .dark .vl-ambient {
+    background:
+      radial-gradient(130% 90% at 85% -10%, #1B2A55 0%, transparent 55%),
+      radial-gradient(120% 80% at -20% 30%, #2A1F52 0%, transparent 52%),
+      radial-gradient(100% 70% at 50% 115%, #0F2C4A 0%, transparent 55%),
+      linear-gradient(175deg, #0B1024 0%, #10162E 100%);
+  }
+
+  /* ═══ Le Cockpit — Premium Republic / Cinematic Minimalist (dashboard) ═══ */
+  .vl-cockpit {
+    background:
+      radial-gradient(85% 65% at 78% 12%, rgba(28, 58, 128, 0.55) 0%, transparent 55%),
+      radial-gradient(70% 55% at 8% 88%, rgba(46, 99, 231, 0.16) 0%, transparent 55%),
+      radial-gradient(50% 40% at 30% 30%, rgba(239, 68, 68, 0.05) 0%, transparent 60%),
+      linear-gradient(165deg, #090D1A 0%, #0B1224 60%, #090D1A 100%);
+  }
+
+  /* Night glass card — ultra-transparent layer, micro-border, cinematic hover */
+  .vl-night {
+    background: rgba(15, 23, 42, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .vl-night:hover {
+    transform: translateY(-4px);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vl-night, .vl-night:hover { transform: none; transition: none; }
+  }
+
+  /* Frosted glass panel — canonical spec: blur 16px, saturate 1.4, specular top edge */
+  .vl-glass {
+    position: relative;
+    background: var(--vl-glass-bg);
+    border: 1px solid var(--vl-glass-brd);
+    backdrop-filter: blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow: var(--vl-glass-shadow), inset 0 1px 0 var(--vl-glass-highlight);
+  }
+
+  /* Primary gradient surface (actions, active tiles) */
+  .vl-grad-primary {
+    background: linear-gradient(145deg, #2E63E7 0%, #0055A4 45%, #6366F1 100%);
+  }
 
   /* Glassmorphism card */
   .glass-card {

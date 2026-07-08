@@ -22,7 +22,14 @@ import { useParcours } from '@/hooks/useParcours';
 import MiniatureIcon from '@/components/MiniatureIcon';
 import OnboardingChecklist from '@/components/learn/OnboardingChecklist';
 import NextActionCard from '@/components/learn/NextActionCard';
-import JourJBand from '@/components/learn/JourJBand';
+import ReadinessDial from '@/components/learn/ReadinessDial';
+import GlassModeTiles from '@/components/learn/GlassModeTiles';
+import ScoreTrendCard from '@/components/learn/ScoreTrendCard';
+import { useMinWidth } from '@/hooks/use-mobile';
+import { lazy, Suspense } from 'react';
+
+// three.js hero graphic — lazy so the 3D bundle never blocks the dashboard
+const DataSphere = lazy(() => import('@/components/learn/DataSphere'));
 import GuidedTour from '@/components/learn/GuidedTour';
 import { Target, FileText, Clock, X, Check, Lock, Crown, Sparkles, Flame, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -44,6 +51,7 @@ const CATEGORY_MAP: Record<string, { emoji: string; gradient: string; shadow: st
 
 export default function LearningDashboard() {
   const { tier, isPremium, isStandardOrAbove, isLifetime, loading: tierLoading } = useSubscription();
+  const isXl = useMinWidth(1280); // JS gate — phones never load the 3D bundle
   const navigate = useNavigate();
   const { profile: userProfile, loading: profileLoading, saveProfile } = useUserProfile();
   const stats = useDashboardStats();
@@ -76,12 +84,13 @@ export default function LearningDashboard() {
 
   const showPromoCard = isCspOrCr && hasThreeExamPassingStreak && !promoDismissed;
 
-  // Readiness for the Jour J band: average of the last 3 mock-exam scores vs. the 80% pass bar
+  // Readiness % for the dial (NOT an exam score — /40 belongs to the Results page):
+  // average of the last 3 mock-exam results expressed as a percentage vs the pass bar.
   const readinessPercent = mockExams.length > 0
-    ? Math.round(
+    ? Math.min(100, Math.round(
         (mockExams.slice(0, 3).reduce((sum, e) => sum + e.score / (e.totalQuestions || 40), 0) /
           Math.min(3, mockExams.length)) * 100
-      )
+      ))
     : null;
 
   const handleUpgradeGoal = async () => {
@@ -110,7 +119,7 @@ export default function LearningDashboard() {
   // ── Loading ──
   if (stats.loading || tierLoading || profileLoading) {
     return (
-      <div className="flex min-h-screen bg-[var(--dash-bg)]">
+      <div className="flex min-h-screen vl-ambient">
         <LearnSidebar />
         <div className="flex-1 md:ml-[260px] flex items-center justify-center pb-20 md:pb-0">
           <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-[#0055A4] border-t-transparent" />
@@ -147,7 +156,7 @@ export default function LearningDashboard() {
   };
 
   return (
-    <div className="flex min-h-screen bg-[var(--dash-bg)] transition-colors duration-300 overflow-x-hidden">
+    <div className="flex min-h-screen vl-ambient transition-colors duration-300 overflow-x-hidden">
       <SEOHead
         titleKey="seo.dashboardTitle"
         descriptionKey="seo.dashboardDesc"
@@ -165,13 +174,29 @@ export default function LearningDashboard() {
             variants={{ hidden: { opacity: 0 }, visible: { opacity: 1, transition: { staggerChildren: 0.06 } } }}
             className="flex-1 min-w-0"
           >
-            {/* ─── Jour J band: exam-date countdown + readiness ring ─── */}
-            <motion.div variants={{ hidden: { opacity: 0, y: 16 }, visible: { opacity: 1, y: 0 } }}>
-              <JourJBand
-                examDate={userProfile?.exam_date ?? null}
-                readiness={readinessPercent}
-                onSaveDate={async (d) => { await saveProfile({ exam_date: d }); }}
-              />
+            {/* ─── Verre & Lumière hero: tiles + dial + trend, chrome sphere behind (desktop) ─── */}
+            <motion.div variants={{ hidden: { opacity: 0, y: 16 }, visible: { opacity: 1, y: 0 } }} className="relative">
+              {isXl && (
+                <Suspense fallback={null}>
+                  <div className="pointer-events-none absolute right-0 top-[54px] z-0 hidden xl:block h-[340px] w-[340px]" aria-hidden>
+                    <DataSphere className="h-full w-full" />
+                  </div>
+                </Suspense>
+              )}
+              <div className="relative z-10">
+                <GlassModeTiles onStartExam={() => handleStartExam()} />
+                <div className="flex flex-col items-center gap-4 xl:flex-row xl:items-center xl:gap-6">
+                  <ReadinessDial
+                    readiness={readinessPercent}
+                    examDate={userProfile?.exam_date ?? null}
+                    onSaveDate={async (d) => { await saveProfile({ exam_date: d }); }}
+                  />
+                  <ScoreTrendCard
+                    exams={mockExams}
+                    className="w-full xl:max-w-[400px] xl:mr-[210px] mb-4 sm:mb-6"
+                  />
+                </div>
+              </div>
             </motion.div>
 
             {/* ─── User Profile Card + Inline Stats (mobile) ─── */}
