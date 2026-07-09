@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Question, getQuestionOptions, getCorrectAnswerText } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
-import { CheckCircle, XCircle, Info, Flag, AlertTriangle, Send } from 'lucide-react';
+import { CheckCircle, XCircle, Info, Flag, AlertTriangle, Send, Keyboard } from 'lucide-react';
 import { playCorrectSound, playIncorrectSound } from '@/lib/sounds';
 import TranslateButton, { TranslatedData } from '@/components/TranslateButton';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -20,6 +20,8 @@ interface QuizQuestionProps {
   showFeedback: boolean;
   showTranslateButton?: boolean;
   allowFreeTranslate?: boolean;
+  /** When true, the A–D option markers render as keyboard keys with a hint (exam on desktop). */
+  showKeyHints?: boolean;
 }
 
 export default function QuizQuestion({
@@ -31,8 +33,9 @@ export default function QuizQuestion({
   showFeedback,
   showTranslateButton = false,
   allowFreeTranslate = false,
+  showKeyHints = false,
 }: QuizQuestionProps) {
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
   const [translatedData, setTranslatedData] = useState<TranslatedData | null>(null);
 
   const baseOptions = getQuestionOptions(question);
@@ -186,13 +189,22 @@ export default function QuizQuestion({
         </div>
       </div>
 
+      {showKeyHints && (
+        <div className="hidden sm:flex items-center gap-2 mb-3">
+          <Keyboard className="h-3.5 w-3.5 text-primary shrink-0" />
+          <p className="text-xs font-semibold text-muted-foreground">
+            {t('quiz.kbd.answerHint')}
+          </p>
+        </div>
+      )}
+
       <div className="space-y-3">
         {baseOptions.map((option, index) => {
           const isSelected = selectedAnswer === option;
           const isCorrectOption = option === correctAnswerText;
           const showCorrectHighlight = showFeedback && hasAnswered && isCorrectOption;
           const showIncorrectHighlight = showFeedback && isSelected && !isCorrect;
-          
+
           const displayText = displayOptions[index] || option;
 
           return (
@@ -216,14 +228,15 @@ export default function QuizQuestion({
                     : undefined
               }
             >
+              {/* Option marker — styled as a keyboard key so learners see it's pressable (A–D / 1–4) */}
               <span
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 text-sm font-bold ${showCorrectHighlight
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-b-[3px] text-sm font-bold transition-all ${showCorrectHighlight
                   ? 'border-primary bg-primary text-primary-foreground'
                   : showIncorrectHighlight
                     ? 'border-destructive bg-destructive text-destructive-foreground'
                     : isSelected
                       ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border/50 text-muted-foreground'
+                      : 'border-border/70 bg-muted/40 text-muted-foreground group-hover:border-primary/40'
                   }`}
               >
                 {String.fromCharCode(65 + index)}

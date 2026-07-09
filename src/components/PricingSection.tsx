@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { Check, X, Crown, Sparkles, Shield, CalendarDays, Zap, Star, Gift, Globe, BookOpen, BarChart2, Unlock, Infinity } from 'lucide-react';
+import { Check, X, Crown, Sparkles, Shield, Star, Globe, BookOpen, BarChart2, Unlock, Infinity, Clock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AnimatedSection from '@/components/AnimatedSection';
 import { useAuth } from '@/hooks/useAuth';
@@ -11,17 +11,17 @@ import SubscriptionGate from '@/components/SubscriptionGate';
 import { startCheckout, setPendingCheckout } from '@/lib/checkout';
 import { toast } from 'sonner';
 
-// Displayed prices — single source of truth. These MUST match the amounts on the
-// corresponding Stripe Prices (STRIPE_LIFETIME_PRICE_ID / STRIPE_YEARLY_PRICE_ID).
-const LIFETIME_PRICE = '99';
-const ANNUAL_PRICE = '29';
-const ANNUAL_OLD_PRICE = '83,88';
+// Displayed prices — single source of truth. LIFETIME_PRICE MUST match the amount
+// on the live Stripe Price (STRIPE_LIFETIME_PRICE_ID). LIFETIME_OLD_PRICE is the
+// genuine former price shown crossed out (kept honest for FR consumer law).
+const LIFETIME_PRICE = '30';
+const LIFETIME_OLD_PRICE = '99';
 
 export default function PricingSection() {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { tier: userTier, isStandardOrAbove, isPremium, isLifetime } = useSubscription();
+  const { tier: userTier, isLifetime } = useSubscription();
 
   const [showGate, setShowGate] = useState(false);
   const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
@@ -41,18 +41,6 @@ export default function PricingSection() {
     { key: 'pricing.feat.translation',  free: false, standard: false, premium: true },
   ];
 
-  // Yearly = all Standard features billed once a year.
-  const yearlyPerks = [
-    { icon: Crown,        key: 'pricing.yearly.perk1' },
-    { icon: BookOpen,     key: 'pricing.lifetime.perk5' },
-    { icon: Zap,          key: 'pricing.feat.training' },
-    { icon: BarChart2,    key: 'pricing.feat.progress' },
-    { icon: BookOpen,     key: 'pricing.feat.lessons' },
-    { icon: Star,         key: 'pricing.feat.path' },
-    { icon: CalendarDays, key: 'pricing.yearly.perk7' },
-    { icon: Gift,         key: 'pricing.yearly.perk8' },
-  ];
-
   const lifetimePerks = [
     { icon: Crown,     key: 'pricing.lifetime.perk1' },
     { icon: Unlock,    key: 'pricing.lifetime.perk2' },
@@ -61,19 +49,6 @@ export default function PricingSection() {
     { icon: BookOpen,  key: 'pricing.lifetime.perk5' },
     { icon: Star,      key: 'pricing.lifetime.perk7' },
   ];
-
-  const handleYearlyCheckout = async () => {
-    if (!user) {
-      setPendingCheckout('yearly');
-      navigate('/auth');
-      return;
-    }
-    try {
-      await startCheckout('yearly', user);
-    } catch (err: any) {
-      toast.error(err?.message || 'Erreur lors de la création de la session de paiement.');
-    }
-  };
 
   const handleLifetimeCheckout = async () => {
     if (!user) {
@@ -109,101 +84,69 @@ export default function PricingSection() {
           </div>
         </AnimatedSection>
 
-        {/* ─── Permanent-access anchors: Lifetime + Annual ─── */}
+        {/* ─── Hero offer: Lifetime one-time (launch price) ─── */}
         <AnimatedSection delay={50}>
-          <div className="mx-auto mb-4 max-w-5xl grid grid-cols-1 lg:grid-cols-2 gap-5">
-
-            {/* Lifetime — premium one-time anchor */}
+          <div className="mx-auto mb-4 max-w-3xl">
             <div className="relative rounded-3xl overflow-hidden shadow-2xl border border-violet-300/40">
-              <div className="relative h-full bg-gradient-to-br from-[#2e1065] via-[#4c1d95] to-[#6d28d9] p-7 md:p-8 flex flex-col">
-                <div className="absolute top-0 right-0 w-56 h-56 bg-fuchsia-400/10 rounded-full blur-3xl pointer-events-none" />
-                <div className="relative z-10 flex flex-col h-full">
-                  <div className="flex items-center gap-2 mb-3">
-                    <span className="bg-violet-400/20 border border-violet-400/30 text-violet-200 text-xs font-black px-3 py-1 rounded-full uppercase tracking-widest flex items-center gap-1.5">
+              <div className="relative bg-gradient-to-br from-[#2e1065] via-[#4c1d95] to-[#6d28d9] p-7 md:p-9">
+                <div className="absolute top-0 right-0 w-72 h-72 bg-fuchsia-400/10 rounded-full blur-3xl pointer-events-none" />
+                <div className="absolute -bottom-16 -left-10 w-64 h-64 bg-violet-400/10 rounded-full blur-3xl pointer-events-none" />
+
+                <div className="relative z-10">
+                  {/* Launch-offer urgency banner */}
+                  <div className="flex flex-wrap items-center gap-2 mb-5">
+                    <span className="inline-flex items-center gap-1.5 bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-black px-3 py-1 rounded-full uppercase tracking-widest">
+                      <Clock className="w-3 h-3" /> {t('pricing.lifetime.launch')}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 bg-violet-400/20 border border-violet-400/30 text-violet-100 text-xs font-black px-3 py-1 rounded-full uppercase tracking-widest">
                       <Infinity className="w-3 h-3" /> {t('pricing.lifetime.badge')}
                     </span>
                   </div>
 
-                  <div className="flex items-baseline gap-2 mb-1">
-                    <span className="text-5xl font-black text-white">{LIFETIME_PRICE} €</span>
-                  </div>
-                  <p className="text-white/60 text-sm mb-5">{t('pricing.lifetime.oneTime')}</p>
-
-                  <div className="grid grid-cols-1 gap-2 mb-6 flex-1">
-                    {lifetimePerks.map(({ icon: Icon, key }) => (
-                      <div key={key} className="flex items-center gap-2">
-                        <div className="flex-shrink-0 w-5 h-5 rounded-full bg-violet-400/20 flex items-center justify-center">
-                          <Icon className="w-3 h-3 text-violet-200" />
+                  <div className="grid md:grid-cols-2 gap-6 items-center">
+                    {/* Price + CTA */}
+                    <div>
+                      <div className="flex items-end gap-3 mb-1">
+                        <span className="text-6xl font-black text-white leading-none">{LIFETIME_PRICE} €</span>
+                        <div className="flex flex-col mb-1">
+                          <span className="text-white/50 text-lg font-bold line-through leading-none">{LIFETIME_OLD_PRICE} €</span>
+                          <span className="mt-1 inline-flex w-fit bg-emerald-500 text-white text-xs font-black px-2 py-0.5 rounded-full">−70%</span>
                         </div>
-                        <span className="text-xs text-white/85 font-medium">{t(key)}</span>
                       </div>
-                    ))}
-                  </div>
+                      <p className="text-white/70 text-sm font-semibold mb-1">{t('pricing.lifetime.oneTime')}</p>
+                      <p className="text-amber-200 text-xs font-bold mb-5 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" /> {t('pricing.lifetime.thisMonth')}
+                      </p>
 
-                  {isLifetime ? (
-                    <Button disabled className="w-full h-12 rounded-2xl bg-white/20 text-white border border-white/30 font-bold cursor-default">
-                      <Check className="h-5 w-5 mr-2" /> {t('pricing.yourPlan')}
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={handleLifetimeCheckout}
-                      className="w-full h-12 rounded-2xl font-black text-base shadow-2xl hover:-translate-y-0.5 transition-all"
-                      style={{ background: 'linear-gradient(135deg, #a855f7, #7C3AED)' }}
-                    >
-                      <Infinity className="h-5 w-5 mr-2" />
-                      {t('pricing.lifetime.cta')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
+                      {isLifetime ? (
+                        <Button disabled className="w-full h-12 rounded-2xl bg-white/20 text-white border border-white/30 font-bold cursor-default">
+                          <Check className="h-5 w-5 mr-2" /> {t('pricing.yourPlan')}
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={handleLifetimeCheckout}
+                          className="w-full h-12 rounded-2xl font-black text-base shadow-2xl hover:-translate-y-0.5 transition-all"
+                          style={{ background: 'linear-gradient(135deg, #a855f7, #7C3AED)' }}
+                        >
+                          <Infinity className="h-5 w-5 mr-2" />
+                          {t('pricing.lifetime.cta')}
+                        </Button>
+                      )}
+                      <p className="text-white/50 text-[11px] text-center mt-2.5">{t('pricing.lifetime.urgency')}</p>
+                    </div>
 
-            {/* Annual — best value (recommended) */}
-            <div className="relative rounded-3xl overflow-hidden shadow-2xl border-2 border-emerald-300/50 ring-2 ring-emerald-300/20">
-              <div className="relative h-full bg-gradient-to-br from-[#1e1b4b] via-[#312e81] to-[#3730a3] p-7 md:p-8 flex flex-col">
-                <div className="absolute top-0 right-0 w-56 h-56 bg-indigo-400/10 rounded-full blur-3xl pointer-events-none" />
-                <div className="relative z-10 flex flex-col h-full">
-                  <div className="flex flex-wrap items-center gap-2 mb-3">
-                    <span className="bg-indigo-400/20 border border-indigo-400/30 text-indigo-200 text-xs font-black px-3 py-1 rounded-full uppercase tracking-widest flex items-center gap-1.5">
-                      <CalendarDays className="w-3 h-3" /> {t('pricing.yearly.badge')}
-                    </span>
-                    <span className="bg-emerald-400/20 border border-emerald-400/30 text-emerald-300 text-xs font-bold px-3 py-1 rounded-full">
-                      {t('pricing.lifetime.bestValue')}
-                    </span>
-                  </div>
-
-                  <div className="flex items-baseline gap-2 mb-1">
-                    <span className="text-5xl font-black text-white">{ANNUAL_PRICE} €<span className="text-xl font-bold text-white/60">{t('pricing.yearly.perYear')}</span></span>
-                    <span className="text-white/50 text-base font-semibold line-through">{ANNUAL_OLD_PRICE} €</span>
-                    <span className="bg-emerald-500 text-white text-xs font-black px-2 py-0.5 rounded-full">−65%</span>
-                  </div>
-                  <p className="text-white/60 text-sm mb-5">{t('pricing.yearly.billing')}</p>
-
-                  <div className="grid grid-cols-1 gap-2 mb-6 flex-1">
-                    {yearlyPerks.slice(0, 6).map(({ icon: Icon, key }) => (
-                      <div key={key} className="flex items-center gap-2">
-                        <div className="flex-shrink-0 w-5 h-5 rounded-full bg-indigo-400/20 flex items-center justify-center">
-                          <Icon className="w-3 h-3 text-indigo-200" />
+                    {/* Perks */}
+                    <div className="grid grid-cols-1 gap-2.5 md:border-l md:border-white/10 md:pl-6">
+                      {lifetimePerks.map(({ icon: Icon, key }) => (
+                        <div key={key} className="flex items-center gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-violet-400/20 flex items-center justify-center">
+                            <Icon className="w-3.5 h-3.5 text-violet-200" />
+                          </div>
+                          <span className="text-sm text-white/90 font-medium">{t(key)}</span>
                         </div>
-                        <span className="text-xs text-white/85 font-medium">{t(key)}</span>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-
-                  {isLifetime || isPremium ? (
-                    <Button disabled className="w-full h-12 rounded-2xl bg-white/20 text-white border border-white/30 font-bold cursor-default">
-                      <Check className="h-5 w-5 mr-2" /> {t('pricing.includedInPlan')}
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={handleYearlyCheckout}
-                      className="w-full h-12 rounded-2xl font-black text-base shadow-2xl hover:-translate-y-0.5 transition-all"
-                      style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
-                    >
-                      <CalendarDays className="h-5 w-5 mr-2" />
-                      {t('pricing.yearly.cta')}
-                    </Button>
-                  )}
                 </div>
               </div>
             </div>
