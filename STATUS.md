@@ -1,6 +1,10 @@
 # GoCivique — Current Status
 
-> Living document. Any AI finishing meaningful work should update this file (add to Done, adjust Next). Last updated: **2026-07-08** (Verre & Lumière phase 3 — Parcours).
+> Living document. Any AI finishing meaningful work should update this file (add to Done, adjust Next). Last updated: **2026-07-09** (SEO/GEO expansion in the Next.js companion repo).
+
+## ⚠️ 2026-07-09 — SEO/GEO expansion (in `..\citizen-prep-pro-next`, branch `seo/max-exposure-2026`, NOT deployed)
+
+Competitor SEO analysis (letestcivique 184 pages, qcmcivique 53 incl. blog, prepacivique on Next.js) + 2026 AI-search best practices, then executed in the **Next.js companion repo** — this Vite repo was NOT touched (still on `redesign/verre-lumiere-cockpit`, clean). Three commits on `seo/max-exposure-2026`: (1) preserved the prior session's uncommitted programmatic pages (300 questions + 101 préfectures), (2) implementation — **robots.ts AI-crawler policy REVERSED** (GPTBot/ClaudeBot/CCBot were disallowed; now allowed — blocking them would have erased GoCivique from ChatGPT/Claude/Perplexity on deploy), llms.txt, site-wide footer, 11 new content pages (/examen-civique pillar + 3 audience pages, /entretien-naturalisation, /livret-du-citoyen, /guides, /blog + 2 posts, /comparatif), sitemap update (bogus `?lang=` hreflang removed), (3) strategy docs in `docs/seo/`. Verified: `npm run build` → 429 static pages, TS clean. **Blocking next step (Julia): deploy the Next repo to Vercel + GSC verification — see `docs/seo/IMPLEMENTATION-ROADMAP.md` Phase 0.**
 
 ## Repos
 
