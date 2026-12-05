@@ -30,8 +30,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Claude Code skills and editor config
-.claude/
+# Claude Code editor config (ignore settings, but track committed skills)
+.claude/*
+!.claude/skills/
 .superpowers/
 
 # Local Netlify folder
