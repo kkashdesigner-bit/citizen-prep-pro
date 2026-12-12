@@ -13,7 +13,7 @@
 | Source | Access this session | Confidence |
 |---|---|---|
 | Repo code (frontend, edge functions, migrations) | ✅ Read directly | **HIGH** |
-| Live database state (actual RLS in prod) | ❌ Supabase MCP tools failed to load | **LOW — unverified** |
+| Live database state (actual RLS in prod) | ✅ Read directly via Supabase MCP (2026-12-12) | **HIGH** |
 | Live website (headers, served HTML, SEO) | ✅ Fetched by a child session (`curl` recon) on the new `gocivique` environment — summary-level | **MEDIUM** |
 
 **Bottom line:** everything below marked "repo-confirmed" is solid. Everything about *what is actually live right now* is provisional until the live DB and live site are re-checked.
@@ -22,9 +22,9 @@
 
 ## 🧭 ROOT-CAUSE FINDING (the headline)
 
-**The repository and the live database have drifted apart. There is no single source of truth for the production schema.**
+**The repo's `supabase/migrations/` folder has been abandoned since ~March 2026. Production is managed elsewhere (Lovable/dashboard) and is ~56 migrations ahead. The repo cannot rebuild prod, and the gap is bidirectional.**
 
-Evidence: STATUS.md says three migrations were "applied to prod" — `fix_advisor_findings`, `seo_public_read_french_questions`, and the proposed `lock_profiles` entitlement fix. **None of the three exist in `supabase/migrations/`.** The `notifications` and `daily_questions` policies STATUS references aren't in the repo either.
+Evidence (live `supabase_migrations.schema_migrations`, read 2026-12-12): prod has **~78 tracked migrations** through `20260706124553_seo_public_read_french_questions`; the repo has **22**, effectively stopping in Feb 2026. Prod holds **24 tables** and dozens of migrations the repo never saw — including `lock_billing_columns_on_profiles`, `fix_advisor_findings_search_path_indexes_grants`, `revoke_public_execute_on_definer_rpcs`, `seo_public_read_french_questions`, plus all the module/parcours/leaderboard/rate-limit/question-translation work. Meanwhile a few repo files don't match prod's versions (e.g. a differently-versioned `rate_limiting`), so some repo migrations were never applied as written. The repo migration chain is effectively **vestigial**.
 
 Why this is the root cause, not a symptom:
 - A fresh `supabase db reset` from the repo would **lose** the advisor security fixes and the SEO public-read policy — i.e. rebuilding from "source" would *regress* production.
@@ -43,7 +43,7 @@ This single gap is why multiple findings below carry LOW confidence.
 - Entitlement (`subscription_tier`, `is_subscribed`) is written by the **service-role Stripe webhook**, the right source of truth.
 
 ### 🔴 / 🟠 Needs fix
-- **🔴 CRITICAL (repo-confirmed; prod UNVERIFIED) — `profiles` self-upgrade.** `migrations/20260208191110…:84` — `CREATE POLICY "Users can update own profile" ON profiles FOR UPDATE USING (auth.uid() = id)` has **no column restriction and no WITH CHECK**. RLS is row-level, so a logged-in user can `update({subscription_tier:'lifetime'})` on their own row via the public anon key and self-grant paid access for free. The app no longer does this, but the DB still *permits* it. **Fix:** column-level GRANT (revoke blanket UPDATE; grant UPDATE only on safe columns). *Whether prod is already patched is unknown — the `lock_profiles` migration isn't in the repo.*
+- **✅ RESOLVED IN PROD (live-verified) — the `profiles` self-upgrade is already closed.** The RLS UPDATE policy is still row-level (`USING (auth.uid()=id)`, no WITH CHECK), **but** prod enforces **column-level UPDATE grants**: `authenticated` may update only `display_name, avatar_url, email, email_opt_out, preferred_language, exam_history, used_questions, total_questions_seen, weak_category, updated_at` — **not** `subscription_tier`, `is_subscribed`, `is_test_account`, or any `stripe_*` column. So a user **cannot** self-upgrade. This is the live migration `lock_billing_columns_on_profiles` (not in the repo). *The repo made this look like an open CRITICAL; prod is actually safe. No DB fix needed — only capture the migration in the repo.*
 - **🟠 `user_profile` mirrors the same unguarded `FOR UPDATE USING (auth.uid()=user_id)`** (`20260219010237:29`). Plus `profiles` and `user_profile` are **duplicate/overlapping tables** (STATUS flags merging them) — a correctness and maintenance hazard.
 - **🟠 Migration drift** (see root cause) — repo ≠ prod for at least 3 migrations + 2 tables' policies.
 - **🟡 Overlapping `questions` SELECT policies.** `"Anyone can read questions" USING(true)` appears in two migrations *and* an `"Authenticated users can read questions"` policy was later added. Public read of French questions is the **intended SEO strategy** (not a bug), but the layered/contradictory policies should be consolidated into one deliberate policy so intent is legible.
@@ -93,21 +93,22 @@ This single gap is why multiple findings below carry LOW confidence.
 ## 📊 SCORECARD
 
 ```
-GAPS FOUND (repo-confirmed + live recon):
-  🔴 CRITICAL: 1   — profiles self-upgrade RLS (prod status unverified)
-  🟠 HIGH:     6   — user_profile same hole; migration drift; dup profiles/user_profile tables;
-                     webhook e2e unproven; missing CSP + malformed/duplicated security headers;
-                     sitemap→www 301 mismatch (SEO)
-  🟡 MEDIUM:   4   — overlapping question SELECT policies; trial-days (3 vs 7?) mismatch;
-                     drift in notifications/daily_questions; no static canonical/hreflang
-  🔵 LOW:      —   — (polish deferred until live DB is readable)
+GAPS FOUND (live-verified 2026-12-12):
+  🔴 CRITICAL: 0   — the suspected self-upgrade hole is CLOSED in prod (column grants)
+  🟠 HIGH:     3   — repo↔prod drift (~56 migrations, repo vestigial since Mar 2026);
+                     Stripe webhook never proven end-to-end; live-site headers (no CSP +
+                     malformed/duplicated) + sitemap→www 301 (SEO)
+  🟡 MEDIUM:   5   — dup profiles/user_profile tables (185 vs 173 rows); leaked-password
+                     protection OFF; `questions33` leftover table (1956 rows, no policy);
+                     SECURITY DEFINER RPCs broadly executable (review); trial-days 3-vs-7
+  🔵 LOW:      —   — overlapping question SELECT policies; no static canonical/hreflang
 
-HEALTHIEST AREA:  Payments / edge-function security (strong)
-WEAKEST AREAS:    (1) Source-of-truth discipline (repo ≠ prod)  (2) Live-site hardening (headers/CSP)
+HEALTHIEST AREA:  Payments / edge-function security + entitlement lockdown (all solid in prod)
+WEAKEST AREA:     Source-of-truth discipline — repo migration chain is vestigial; prod lives in Lovable
 
 CONFIDENCE (code findings):  HIGH
+CONFIDENCE (live DB):        HIGH — read directly via Supabase MCP
 CONFIDENCE (live-site):      MEDIUM — child-session curl recon, summary-level
-CONFIDENCE (live DB):        LOW — Supabase MCP unavailable this session
 ```
 
 ## ▶️ Recommended first moves (for owner approval — nothing done yet)
