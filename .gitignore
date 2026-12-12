@@ -56,3 +56,7 @@ _tekflow/track/private/
 _tekflow/track/page/data.json
 _tekflow/track/page/track.html
 _tekflow/track/narrative.json
+
+# Python bytecode cache (tekflow track scripts)
+__pycache__/
+*.pyc
