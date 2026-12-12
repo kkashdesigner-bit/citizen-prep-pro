@@ -57,6 +57,9 @@ _tekflow/track/page/data.json
 _tekflow/track/page/track.html
 _tekflow/track/narrative.json
 
+# Skills-Triggering hook runtime telemetry (per-prompt match log)
+_tekflow/hooks/skills-triggering/usage.csv
+
 # Python bytecode cache (tekflow track scripts)
 __pycache__/
 *.pyc
