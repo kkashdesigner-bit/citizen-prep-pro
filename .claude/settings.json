@@ -9,19 +9,27 @@
       "Bash(PYTHONIOENCODING=utf-8 python3 -c \":*)",
       "Bash(npm run build)",
       "mcp__magic__21st_magic_component_inspiration",
-      "Bash(python3 \"c:/Users/User/Documents/GitHub/citizen-prep-pro/.claude/skills/ui-ux-pro-max/scripts/search.py\" \"education exam preparation civic modern glassmorphism\" --design-system -p \"GoCivique\")",
-      "Bash(powershell -Command \"\\(Get-Content ''C:\\\\Users\\\\User\\\\Documents\\\\GitHub\\\\citizen-prep-pro\\\\src\\\\pages\\\\seo\\\\GuideExamen.tsx'' | Measure-Object -Word\\).Words\")",
-      "Bash(powershell -Command \"\\(Get-Content ''C:\\\\Users\\\\User\\\\Documents\\\\GitHub\\\\citizen-prep-pro\\\\src\\\\pages\\\\seo\\\\GuideExamen.tsx'' | Measure-Object -Line\\).Lines\")",
       "Bash(npx tsc --noEmit --pretty)",
-      "Read(//c/Users/User/Downloads/**)",
       "mcp__supabase__list_tables",
       "mcp__supabase__get_advisors",
       "mcp__supabase__list_migrations",
-      "Read(//c/Users/User/.claude/**)",
       "Bash(xargs head *)",
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
       "Bash(git push *)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');import(u.pathToFileURL(p.join(process.env.CLAUDE_PROJECT_DIR||process.cwd(),'_tekflow/hooks/skills-triggering/trigger.mjs')).href).then(m=>m.run()).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }
