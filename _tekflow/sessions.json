@@ -7,7 +7,7 @@
     {
       "key": "master",
       "title": "🧭 Master [Control tower]",
-      "ccdId": "",
+      "ccdId": "session_01RMBvbxbcPS867LMgdx7VqE",
       "transcript": "",
       "area": "where things stand, what is off track, which session does what",
       "model": "strongest"
@@ -15,7 +15,7 @@
     {
       "key": "brain",
       "title": "🧠 GoBrain [Technique Brain]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrRBRz5JizPJ6o78ace",
       "transcript": "",
       "area": "architecture, data model, technical decisions and the deep-scan gap report",
       "model": "strongest"
@@ -23,7 +23,7 @@
     {
       "key": "creative",
       "title": "🎨 GoCreative [Creative Brain]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrRJpEDL3RLVjUUN6wP",
       "transcript": "",
       "area": "look, words (French first, 7 languages), the glassmorphism/dashboard redesign; reviews before release",
       "model": "strongest"
@@ -31,7 +31,7 @@
     {
       "key": "lab",
       "title": "🧪 GoLab [Lab]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrTpFqmJ8zRmMZHkoRk",
       "transcript": "",
       "area": "tries new skills before anyone uses them (skills-collection, deep-scan, tekflow)",
       "model": "balanced"
@@ -39,7 +39,7 @@
     {
       "key": "builder",
       "title": "🏗️ GoBuilder [App]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrRcHTMc9EW6E1vZHnW",
       "transcript": "",
       "area": "the React/Vite app in src/ (pages, components, hooks, lib)",
       "model": "balanced"
@@ -47,7 +47,7 @@
     {
       "key": "data",
       "title": "🗄️ GoData [Data]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrULMbGPzWKkSjyBQZc",
       "transcript": "",
       "area": "Supabase: schema, RLS, migrations, edge functions, auth, Stripe functions",
       "model": "balanced"
@@ -55,7 +55,7 @@
     {
       "key": "security",
       "title": "🛡️ GoSecurity [Security]",
-      "ccdId": "",
+      "ccdId": "session_01PhgQrSFrAExfLkmsp6yzND",
       "transcript": "",
       "area": "the GO before every push and deploy; Stripe webhook integrity, RLS review, secrets, headers",
       "model": "strongest"
