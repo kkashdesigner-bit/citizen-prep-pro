@@ -51,3 +51,8 @@ ds-bundle/
 # Private seed data
 private-data/
 
+# [track] private data and built pages (snapshots, quotes, usage, figures, the Master's words)
+_tekflow/track/private/
+_tekflow/track/page/data.json
+_tekflow/track/page/track.html
+_tekflow/track/narrative.json
