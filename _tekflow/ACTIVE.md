@@ -13,6 +13,12 @@ Kept by the 🧭 Master. Last update: 2026-12-12. Anything not listed here is ar
 | the React/Vite app in src/ (pages, components, hooks, lib) | 🏗️ GoBuilder [App] | `src` | — |
 | Supabase: schema, RLS, migrations, edge functions, auth, Stripe functions | 🗄️ GoData [Data] | `supabase`, `src/integrations/supabase` | — |
 
+## QUEUED (all past demands, awaiting session launch — `_tekflow/BACKLOG.md`)
+🔒 RELEASE HOLD: nothing pushed or made live until Tekflow is fully functional (owner, 2026-12-12). Launch blocked by GitHub 403; reconnect → push → launch all sessions.
+- Critical: verify Stripe webhook (C1), remove /success self-upgrade (C2), leaked-password protection (C3).
+- High: live-site full scan (H1), dashboard/funnel redesign (H2), design-system rollout (H3), analytics funnel (H4).
+- Full list by owner + priority: `_tekflow/BACKLOG.md`.
+
 ## PARKED (stopped, meant to come back)
 | What | Branch / place | Why parked | What restarts it |
 |---|---|---|---|

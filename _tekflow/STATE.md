@@ -4,6 +4,8 @@ Kept by the 🧭 Master. Created 2026-12-12 by Tekflow. Update after every sweep
 
 **Current mode:** B (cards; the owner says yes to each brief). Other modes: [Auto] <task> (never stops: questions parked) · Auto stopped (nothing new without the owner's go).
 
+**🔒 RELEASE HOLD (owner, 2026-12-12):** nothing is pushed, merged to a pushed branch, or made live until the Tekflow system is fully functional (4 local commits pushed + sessions running). Launch blocker: GitHub 403 on `kkashdesigner-bit/citizen-prep-pro`. Full queued backlog: `_tekflow/BACKLOG.md`.
+
 ## Live and public
 - Live: https://gocivique.fr from `origin/main` (Vercel hosting · Cloudflare DNS). ⚠ push to origin blocked by GitHub 403 at setup — reconnect before any release. [2026-12-12]
 - Public repos: `kkashdesigner-bit/citizen-prep-pro` (this app) + `Braco3326/citizen-prep-pro-next` (public/SEO, on hold), both public; `Braco3326/skills-collection` is private. [2026-12-12]
