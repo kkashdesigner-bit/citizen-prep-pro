@@ -2,7 +2,15 @@
   "_note": "Skills Triggering cards. sessions: '<session id>': '<card name>' (the Master adds one line each time it records a new session id in sessions.json; TEKFLOW_ROLE=<card> also works). A session with no line gets the 'default' card. Private sessions come from the control folder's sessions.json (privateSessions); the privateSessions list here is an extra, optional list of ids. Each rule: skill + a 'when' regular expression on the asking part of the prompt. Add only skills that are installed (check_skills.py). max = suggestions per prompt.",
   "version": "2",
   "max": 2,
-  "sessions": {},
+  "sessions": {
+    "session_01RMBvbxbcPS867LMgdx7VqE": "master",
+    "session_01PhgQrRBRz5JizPJ6o78ace": "brain",
+    "session_01PhgQrRJpEDL3RLVjUUN6wP": "creative",
+    "session_01PhgQrTpFqmJ8zRmMZHkoRk": "lab",
+    "session_01PhgQrRcHTMc9EW6E1vZHnW": "builder",
+    "session_01PhgQrULMbGPzWKkSjyBQZc": "data",
+    "session_01PhgQrSFrAExfLkmsp6yzND": "security"
+  },
   "privateSessions": [],
   "cards": {
     "default": [
@@ -83,6 +91,26 @@
       {
         "skill": "superpowers:verification-before-completion",
         "when": "gate|go or no-?go|check (the|this) (range|build)"
+      }
+    ],
+    "lab": [
+      {
+        "skill": "deep-scan",
+        "when": "gaps|complete|review (the|this) skill|scan|what('s| is) missing"
+      },
+      {
+        "skill": "expert-council",
+        "when": "trade-?offs?|which (skill|approach)|choose between"
+      }
+    ],
+    "data": [
+      {
+        "skill": "deep-scan",
+        "when": "gaps|complete|audit|review|what('s| is) missing"
+      },
+      {
+        "skill": "expert-council",
+        "when": "schema|migration|rls|trade-?offs?|which approach"
       }
     ]
   }
