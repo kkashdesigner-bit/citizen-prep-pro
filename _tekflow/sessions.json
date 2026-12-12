@@ -1,0 +1,112 @@
+{
+  "project": "GoCivique",
+  "projectRoot": "..",
+  "transcriptDir": "",
+  "ledger": "LEDGER.md",
+  "sessions": [
+    {
+      "key": "master",
+      "title": "🧭 Master [Control tower]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "where things stand, what is off track, which session does what",
+      "model": "strongest"
+    },
+    {
+      "key": "brain",
+      "title": "🧠 GoBrain [Technique Brain]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "architecture, data model, technical decisions and the deep-scan gap report",
+      "model": "strongest"
+    },
+    {
+      "key": "creative",
+      "title": "🎨 GoCreative [Creative Brain]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "look, words (French first, 7 languages), the glassmorphism/dashboard redesign; reviews before release",
+      "model": "strongest"
+    },
+    {
+      "key": "lab",
+      "title": "🧪 GoLab [Lab]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "tries new skills before anyone uses them (skills-collection, deep-scan, tekflow)",
+      "model": "balanced"
+    },
+    {
+      "key": "builder",
+      "title": "🏗️ GoBuilder [App]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "the React/Vite app in src/ (pages, components, hooks, lib)",
+      "model": "balanced"
+    },
+    {
+      "key": "data",
+      "title": "🗄️ GoData [Data]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "Supabase: schema, RLS, migrations, edge functions, auth, Stripe functions",
+      "model": "balanced"
+    },
+    {
+      "key": "security",
+      "title": "🛡️ GoSecurity [Security]",
+      "ccdId": "",
+      "transcript": "",
+      "area": "the GO before every push and deploy; Stripe webhook integrity, RLS review, secrets, headers",
+      "model": "strongest"
+    }
+  ],
+  "privateSessions": [],
+  "notControlled": [],
+  "repos": [
+    {
+      "name": "main",
+      "path": ".",
+      "owner": "builder"
+    }
+  ],
+  "watch": [
+    {
+      "label": "LIVE (production ref)",
+      "repo": ".",
+      "ref": "origin/main"
+    }
+  ],
+  "ownership": [
+    {
+      "prefix": "src/integrations/supabase/",
+      "owner": "data"
+    },
+    {
+      "prefix": "supabase/",
+      "owner": "data"
+    },
+    {
+      "prefix": "knowledge-base/",
+      "owner": "master"
+    },
+    {
+      "prefix": "src/",
+      "owner": "builder"
+    }
+  ],
+  "ignorePrefixes": [
+    "_tekflow/",
+    ".claude/"
+  ],
+  "sharedFiles": [
+    "package.json",
+    "package-lock.json",
+    "bun.lock",
+    "vite.config.ts",
+    "tailwind.config.ts",
+    "index.html",
+    "tsconfig.json",
+    "tsconfig.app.json"
+  ]
+}

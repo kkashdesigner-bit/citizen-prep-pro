@@ -1,0 +1,9 @@
+{
+  "tool": "tekflow",
+  "version": "2.0.1",
+  "controlDir": "_tekflow",
+  "installed": [
+    "flow"
+  ],
+  "installedOn": "2026-12-12"
+}

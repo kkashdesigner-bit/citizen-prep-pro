@@ -1,0 +1,9 @@
+{
+  "title": "GoCivique check station",
+  "port": 5320,
+  "stages": [
+    "Looks right",
+    "Works right",
+    "Ready for users"
+  ]
+}
