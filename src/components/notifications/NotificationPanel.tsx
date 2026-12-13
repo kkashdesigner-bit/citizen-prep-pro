@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Bell, BellOff, Calendar, Flame, Target, Trophy, Zap, BookOpen, Crown, CheckCheck } from 'lucide-react';
+import { Bell, BellOff, Calendar, Flame, Target, Trophy, Zap, BookOpen, Crown, CheckCheck, Megaphone } from 'lucide-react';
 import type { Notification, NotificationType } from '@/hooks/useNotifications';
 
 interface NotificationPanelProps {
@@ -21,6 +21,7 @@ const ICON_MAP: Record<NotificationType, { icon: typeof Bell; bg: string; color:
   weekly_summary: { icon: BookOpen, bg: 'bg-sky-100', color: 'text-sky-600' },
   new_content: { icon: BookOpen, bg: 'bg-teal-100', color: 'text-teal-600' },
   subscription: { icon: Crown, bg: 'bg-amber-100', color: 'text-amber-600' },
+  announcement: { icon: Megaphone, bg: 'bg-fuchsia-100', color: 'text-fuchsia-600' },
 };
 
 function timeAgo(dateStr: string): string {
