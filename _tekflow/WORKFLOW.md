@@ -1,0 +1,48 @@
+# Tekflow 2.0.1 + Superpowers — how work actually runs here
+
+This replaces the part of tekflow that assumed the owner keeps several separate Claude sessions chatting live. This cloud setup does not support live session-to-session messaging, so that model never worked. The Master now coordinates specialist **workers as subagents inside one session**, using the superpowers method. The role identities, the control files, and all 34 safety rules stay the same.
+
+## The model
+
+- **The Master** stays the control tower: it holds the state, turns the owner's requests into briefs, dispatches workers, reviews what they return, holds the gates, and keeps the safety rules. It does not do a specialist's work in its own context.
+- **Each role is a team of in-session worker agents** the Master dispatches. A worker never inherits the Master's history. The Master hands it a precise brief and reads back a short report (superpowers: `subagent-driven-development`, `dispatching-parallel-agents`). This is exactly how GoCreative wrote the announcement copy and GoSecurity reviewed the notifications migration in practice.
+- **Separate cloud sessions are optional and async only.** If one is ever used, it takes a complete written brief at creation and hands work back through the git branch and the control files, never through live chat. Do not rely on messaging a running session.
+
+## Role → worker map
+
+| Role | In-session workers (subagents) |
+|---|---|
+| 🧭 Master | go-sweeper (state), go-drift-checker (drift), go-brief-writer (briefs) |
+| 🧠 GoBrain | go-architect (options + recommendation), go-researcher (sourced facts), go-fact-checker |
+| 🎨 GoCreative | go-art-director (directions), go-copy-editor (words + tone, 7 languages), go-ux-reviewer (screens) |
+| 🏗️ GoBuilder | go-implementer, go-test-writer, go-code-reviewer |
+| 🗄️ GoData | go-schema-reviewer, go-migration-tester, go-privacy-checker |
+| 🛡️ GoSecurity | go-gatekeeper (GO / NO-GO), go-secret-scanner, go-header-checker |
+| 🧪 GoLab | go-skill-scout (read before install), go-trial-runner, go-catalog-keeper |
+
+## The work loop (superpowers)
+
+1. **brainstorming** — think any new or creative change through before building.
+2. **writing-plans** — turn it into a plan of mostly independent tasks.
+3. **subagent-driven-development** — the Master dispatches one worker per task, reviews each result for spec + quality, and keeps a ledger. Independent tasks may run as **parallel workers** (`dispatching-parallel-agents`), capped at 2 at once (tekflow rule 17) unless the owner raises it.
+4. **verification-before-completion** — evidence before any claim of "done"; a failing test is reported with its output.
+5. **requesting-code-review / receiving-code-review** — an independent reviewer worker checks the change.
+6. **GoSecurity gate** — go-gatekeeper gives GO / GO-with-notes / NO-GO before any push or deploy (rule 5).
+7. **finishing-a-development-branch** — integrate once the gate passes and the owner has said go for anything outward.
+
+## [Auto] stays on
+
+[Auto] and superpowers' "continuous execution — make rulings, don't stall" are the same idea. Under [Auto] the Master and its workers do not pause for the owner: a technical decision is made and logged (a ruling, or a line in today's `owner-questions/<date>.md`), and the next task continues.
+
+The hard stops are unchanged and override [Auto]. Work waits for the owner's own words only for: anything irreversible or destructive; anything security-sensitive; anything **outward** (push, deploy, merge to a pushed branch, publish, post, email, paid or media generation, account connectors); and a plan so broken every path is a guess. These are tekflow rules 1–11 and 27, and they match the superpowers stop conditions. So [Auto] speeds the work inside the branch; the live and outward gate is untouched.
+
+## Retired
+
+- Live session-to-session messaging, and the assumption of six always-on sessions.
+- The per-session sweep of other live sessions. The Master's state now comes from git, the live site checked now, the control files, and worker reports.
+
+## Kept
+
+- All 34 shared safety rules in `MASTER-PROMPT.md`.
+- The control files: `STATE.md`, `ACTIVE.md`, `ROLES.md`, `LEDGER.md`, `owner-questions/`, `rulings/`, `briefs/`, `handoffs/`.
+- One area, one owner, and the gates.
