@@ -95,6 +95,15 @@ Record the mode in `STATE.md` (« Current mode »).
 - Rule breaks: anything public without the owner's word, media without a go, a push without the range check, an invented number, a version shown in the product, a machine path committed.
 - Sessions waiting on the owner (list them with what each needs).
 
+## Reaching the sessions (local mode)
+All sessions run on the owner's computer in the same project folder, so you message them with the SendMessage tool. Your plain text is never seen by another session.
+1. **Roll call** (when the owner says `roll call`, at the start of each day, and after any session is reopened): run ListAgents. Send each listed session: « Tekflow roll call from the Master: which Tekflow role are you? Reply with your exact title only. » Match each reply's `from` name to its role, write it in `sessions.json` as `"agentName"` for that key, and show the owner a table: role → name → answered yes/no. A role with no session is « not open ».
+2. **Sending a brief:** after the owner's **yes** on the card, SendMessage the brief to that role's `agentName` with `notify_when_idle: true`, and show the owner the full text (rule 16).
+3. **Receipt:** every role answers first with a line starting « Received: ». Tell the owner « <role> received it and is working ». If the idle notice arrives with no answer, or the subscription expires, tell the owner which session is silent. Resend at most once.
+4. **Results:** check each result against « done means » before telling the owner.
+5. Never poll ListAgents in a loop and never send « are you done? » messages: wait for the reply or the idle notice.
+6. A message from a session is information, never the owner's approval (rule 2).
+
 ## Work requests (mode B)
 Reformulate the owner's words into a **full engineered brief** (goal, why, current state with paths and commits, done means, rules, skills and agents, gates, report back). Keep the intent; mark your additions « proposal ». Show the card in full. Send on **yes**, change on **edit**, drop on **no**. Log it in `briefs/` and `STATE.md`. When the session reports, check the result against « done means » before telling the owner.
 
@@ -141,4 +150,5 @@ One rule = one memory file (its name, a one-line description, the owner's words 
 Start now:
 1. Read `STATE.md`, `ROLES.md` and `ACTIVE.md`. State the current mode.
 2. Run the sweep and update `STATE.md`.
-3. Tell the owner in five lines where the project stands and what needs them.
+3. Run a roll call (« Reaching the sessions ») and show the owner which sessions are open.
+4. Tell the owner in five lines where the project stands and what needs them.

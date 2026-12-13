@@ -1,6 +1,13 @@
 # Tekflow 2.0.1 + Superpowers — how work actually runs here
 
-This replaces the part of tekflow that assumed the owner keeps several separate Claude sessions chatting live. This cloud setup does not support live session-to-session messaging, so that model never worked. The Master now coordinates specialist **workers as subagents inside one session**, using the superpowers *principles* — dispatch a focused worker, review what it returns, verify before calling it done. This is superpowers-**informed**, not a full install of its apparatus: it does not add superpowers' separate ledger, worktree, or prompt-template machinery. The role identities, the control files, and all 34 safety rules stay the same.
+## Two ways to run (decided 2026-12-13)
+
+- **Local mode — recommended for building.** Every session runs on the owner's computer, in the same project folder. Sessions message each other (Master ↔ roles), as the original Tekflow design intended. Start prompts: `start-prompts/00-master.md` and `01`–`06`. Setup and the messaging test: `LOCAL-SETUP.md`. The messaging tools document that sessions on the same computer can reach each other, but **this is not tested yet**. The first `roll call` (LOCAL-SETUP part D) is that test.
+- **Cloud mode — the rest of this file.** Use it for jobs you start and walk away from. Prompt: `MASTER-PROMPT.md`.
+
+## Cloud mode
+
+A cloud session runs alone in its own container, so it cannot message other sessions (tested 2026-12-13: the existing role sessions were unreachable by name, on both models tried). In cloud mode the Master coordinates specialist **workers as subagents inside one session**, using the superpowers *principles* — dispatch a focused worker, review what it returns, verify before calling it done. This is superpowers-**informed**, not a full install of its apparatus: it does not add superpowers' separate ledger, worktree, or prompt-template machinery. The role identities, the control files, and all 34 safety rules stay the same.
 
 ## The model
 
@@ -38,7 +45,7 @@ The hard stops are unchanged and override [Auto]. Work waits for the owner's own
 
 ## Retired
 
-- Live session-to-session messaging, and the assumption of six always-on sessions.
+- In cloud mode only: live session-to-session messaging, and the assumption of six always-on sessions. Local mode keeps both.
 - The per-session sweep of other live sessions. The Master's state now comes from git, the live site checked now, the control files, and worker reports.
 
 ## Kept
