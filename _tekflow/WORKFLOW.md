@@ -1,6 +1,6 @@
 # Tekflow 2.0.1 + Superpowers — how work actually runs here
 
-This replaces the part of tekflow that assumed the owner keeps several separate Claude sessions chatting live. This cloud setup does not support live session-to-session messaging, so that model never worked. The Master now coordinates specialist **workers as subagents inside one session**, using the superpowers method. The role identities, the control files, and all 34 safety rules stay the same.
+This replaces the part of tekflow that assumed the owner keeps several separate Claude sessions chatting live. This cloud setup does not support live session-to-session messaging, so that model never worked. The Master now coordinates specialist **workers as subagents inside one session**, using the superpowers *principles* — dispatch a focused worker, review what it returns, verify before calling it done. This is superpowers-**informed**, not a full install of its apparatus: it does not add superpowers' separate ledger, worktree, or prompt-template machinery. The role identities, the control files, and all 34 safety rules stay the same.
 
 ## The model
 
