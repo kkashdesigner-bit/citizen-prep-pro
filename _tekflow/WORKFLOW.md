@@ -6,7 +6,7 @@ This replaces the part of tekflow that assumed the owner keeps several separate 
 
 - **The Master** stays the control tower: it holds the state, turns the owner's requests into briefs, dispatches workers, reviews what they return, holds the gates, and keeps the safety rules. It does not do a specialist's work in its own context.
 - **Each role is a team of in-session worker agents** the Master dispatches. A worker never inherits the Master's history. The Master hands it a precise brief and reads back a short report (superpowers: `subagent-driven-development`, `dispatching-parallel-agents`). This is exactly how GoCreative wrote the announcement copy and GoSecurity reviewed the notifications migration in practice.
-- **Separate cloud sessions are optional and async only.** If one is ever used, it takes a complete written brief at creation and hands work back through the git branch and the control files, never through live chat. Do not rely on messaging a running session.
+- **Separate cloud sessions are optional and async only (tested 2026-12-13).** Proven to work: the Master starts a worker session with a full brief as its opening task and reads the result from the session record and the git branch (this is how the live-site recon worker ran). Confirmed unavailable: live two-way chat between sessions — idle cloud workers are not reachable as peers, and a worker cannot message the Master back live. So a separate session takes a complete brief at creation and hands work back through the branch and the control files; the Master never waits on a live reply. (A trigger can deliver a follow-up prompt into an existing session, but the one-brief-per-session model does not need it.)
 
 ## Role → worker map
 
@@ -24,7 +24,7 @@ This replaces the part of tekflow that assumed the owner keeps several separate 
 
 1. **brainstorming** — think any new or creative change through before building.
 2. **writing-plans** — turn it into a plan of mostly independent tasks.
-3. **subagent-driven-development** — the Master dispatches one worker per task, reviews each result for spec + quality, and keeps a ledger. Independent tasks may run as **parallel workers** (`dispatching-parallel-agents`), capped at 2 at once (tekflow rule 17) unless the owner raises it.
+3. **subagent-driven-development** — the Master dispatches one worker per task, reviews each result for spec + quality, and keeps a ledger. **Implementers (code writers) run one at a time** — parallel coders on one branch collide (superpowers' rule). **Parallel workers** (`dispatching-parallel-agents`, capped at 2 at once unless the owner raises it — tekflow rule 17) are only for *independent investigation or review*, never for writing code.
 4. **verification-before-completion** — evidence before any claim of "done"; a failing test is reported with its output.
 5. **requesting-code-review / receiving-code-review** — an independent reviewer worker checks the change.
 6. **GoSecurity gate** — go-gatekeeper gives GO / GO-with-notes / NO-GO before any push or deploy (rule 5).
