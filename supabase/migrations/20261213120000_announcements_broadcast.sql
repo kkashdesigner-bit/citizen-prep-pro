@@ -59,12 +59,12 @@ CREATE INDEX IF NOT EXISTS idx_announcements_published_at
 CREATE OR REPLACE FUNCTION public.publish_announcement(
   p_title text,
   p_body text,
-  p_type text DEFAULT 'announcement'
+  p_type text DEFAULT 'new_content'
 )
 RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO 'public', 'pg_temp'
+SET search_path TO 'public'
 AS $$
 DECLARE
   v_id uuid;
@@ -77,8 +77,16 @@ BEGIN
     RAISE EXCEPTION 'Title and body are required';
   END IF;
 
+  -- Idempotency guard: refuse an accidental duplicate (double-click / retry).
+  IF EXISTS (
+    SELECT 1 FROM public.announcements
+    WHERE title = btrim(p_title) AND broadcast_at > now() - interval '5 minutes'
+  ) THEN
+    RAISE EXCEPTION 'An announcement with this title was broadcast in the last 5 minutes; refusing duplicate';
+  END IF;
+
   INSERT INTO public.announcements (title, body, type, published, broadcast_at, created_by)
-  VALUES (p_title, p_body, coalesce(nullif(btrim(p_type), ''), 'announcement'), true, now(), auth.uid())
+  VALUES (btrim(p_title), btrim(p_body), coalesce(nullif(btrim(p_type), ''), 'new_content'), true, now(), auth.uid())
   RETURNING id INTO v_id;
 
   INSERT INTO public.notifications (user_id, type, title, body, metadata)
@@ -94,9 +102,11 @@ $$;
 REVOKE ALL ON FUNCTION public.publish_announcement(text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.publish_announcement(text, text, text) TO authenticated;
 
--- Standard Supabase role grants for the table (RLS still governs row access).
-GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, TRUNCATE ON public.announcements TO authenticated, service_role;
-GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, TRUNCATE ON public.announcements TO anon;
+-- Least-privilege grants; RLS governs which rows each role may touch.
+-- No anon grant (announcements are for signed-in users only). No TRUNCATE to API
+-- roles, since TRUNCATE is privilege-gated, not RLS-gated.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.announcements TO authenticated;
+GRANT ALL ON public.announcements TO service_role;
 
 -- ============================================================================
 -- Usage (admin, once an admin row exists in user_roles):
