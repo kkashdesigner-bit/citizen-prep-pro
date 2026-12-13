@@ -12,7 +12,8 @@ export type NotificationType =
   | 'flash_quiz'
   | 'weekly_summary'
   | 'new_content'
-  | 'subscription';
+  | 'subscription'
+  | 'announcement';
 
 export interface Notification {
   id: string;
