@@ -15,18 +15,17 @@ Do parts A–C once. Part D is the test that proves messaging works. Part E is d
 
 ## B. Get the project ready (once, ~15 min)
 
-- [ ] Open PowerShell in your local `citizen-prep-pro` folder (the clone you already have).
-- [ ] Get the branch with all the latest work:
+- [ ] Open PowerShell in your local `citizen-prep-pro` folder (a clone of `kkashdesigner-bit/citizen-prep-pro`, not a fork).
+- [ ] Make sure it's clean: `git status`. If it lists changes, commit them first.
+- [ ] Sign in with the same account you use on claude.ai: `claude auth login` (an API key won't work for the next step).
+- [ ] **Bring the cloud Master to your computer** (this is called teleport). It downloads the branch with all the latest work and loads the Master's conversation:
   ```
-  git fetch origin
-  git checkout claude/gocivique-design-ux-review-y7qkau
-  git pull
+  claude --teleport session_01RMBvbxbcPS867LMgdx7VqE
   ```
-- [ ] **`.env` file** in the project root (never committed, it's gitignored). It needs two lines; take the values from your Supabase dashboard → Project Settings → API:
-  ```
-  VITE_SUPABASE_URL=...
-  VITE_SUPABASE_PUBLISHABLE_KEY=...
-  ```
+  Or, on claude.ai/code: open that session's menu → **Open in → Terminal (copy command)** and paste it.
+  Notes: the cloud copy stays as it is, and new work on your computer stays on your computer. A long conversation arrives as its summary, but all the work is in the files. The docs don't say whether teleport works in plain Windows PowerShell; if it fails, run it in WSL or use the Claude Desktop app. **Don't teleport the old role sessions into this folder**: teleport switches the folder to each one's branch. Open the roles fresh in part C instead.
+  If you don't want the old conversation, skip teleport and just get the branch: `git fetch origin`, `git checkout claude/gocivique-design-ux-review-y7qkau`, `git pull`.
+- [ ] **No `.env` needed to run the app:** it falls back to the project's public Supabase address and key (safe, by design). Add a `.env` only if you want to point at a different project.
 - [ ] Install and check that everything works:
   ```
   npm ci
