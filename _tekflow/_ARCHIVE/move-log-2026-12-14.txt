@@ -1,0 +1,5 @@
+2026-12-14 moves (by the Master):
+_tekflow/WORKFLOW.md -> _tekflow/_ARCHIVE/notes/2026-12/WORKFLOW.md
+_tekflow/LOCAL-SETUP.md -> _tekflow/_ARCHIVE/notes/2026-12/LOCAL-SETUP.md
+References rewritten in: STATE.md, ACTIVE.md, BACKLOG.md, handoffs/2026-12-14-master.md. Dated reports in knowledge-base/ keep their original wording (history).
+Restored to the as-installed version (commit 8dcc2ef): MASTER-PROMPT.md, start-prompts/00-06, sessions.json.

@@ -2,11 +2,11 @@
 
 Kept by the 🧭 Master. Created 2026-12-12 by Tekflow. Update after every sweep, brief and release. Each line ends with its freshness in brackets.
 
-**➡️ New Master: read `handoffs/2026-12-14-master.md` first.** Tekflow moved from a cloud session to the owner's computer (local mode) on 2026-12-14. [2026-12-14]
+**🧭 Master:** the cloud session `session_01RMBvbxbcPS867LMgdx7VqE` (owner: « keep the master », 2026-12-14). Tekflow runs as installed, no adaptation (`rulings/2026-12-14.md`). Background and numbers: `handoffs/2026-12-14-master.md`. [2026-12-14]
 
 **Current mode:** B (cards; the owner says yes to each brief). Other modes: [Auto] <task> (never stops: questions parked) · Auto stopped (nothing new without the owner's go).
 
-**🔒 RELEASE HOLD (owner, 2026-12-12):** nothing merged to `main` or made live until Tekflow is fully functional. Pushes to the dev branch are allowed. "Fully functional" now means: local sessions open and the first roll call passes (`LOCAL-SETUP.md` part D). GitHub access works (the 2026-12-12 403 is gone). [2026-12-14]
+**🔒 RELEASE HOLD (owner, 2026-12-12):** nothing merged to `main` or made live until Tekflow is fully functional. Pushes to the dev branch are allowed. "Fully functional" now means: role sessions started from their start prompts and each one has received a Master message through the channel in § Messaging. GitHub access works (the 2026-12-12 403 is gone). [2026-12-14]
 
 ## Live and public
 - Live: https://gocivique.fr from `origin/main`, last changed **2026-07-07** (`2fb16a3`). Vercel hosting · Cloudflare DNS. Nothing has shipped to the live app since. [2026-12-14]
@@ -17,6 +17,16 @@ Kept by the 🧭 Master. Created 2026-12-12 by Tekflow. Update after every sweep
 ## Usage (live data)
 - 185 accounts · ~6 real paying customers (4 lifetime + 2 premium) · 3 real Stripe subscriptions out of 20 Stripe customers. [2026-12-13]
 - Practising users by month: Mar 47 · Jun 45 · Jul 10 · Aug 2 · Sep 1 · Oct–Nov 0 · Dec 4. Signups: Mar 68 · Jun 46 · Jul 7 · Aug 1 · then ~0. [2026-12-14]
+
+## Messaging (decided by the 🧭 Master, 2026-12-14, tested)
+Tekflow's protocol (§ 8: full text, recipient's title and id, what you want back) needs a channel; this cloud has no live peer messaging, so the Master uses these, all tested on 2026-12-14:
+- **Start a session:** `create_session` with the role's start prompt (`start-prompts/0N-*.md`, text below the line) as its prompt and its emoji title. Owner's yes per start (INSTALL step 5). Write the id in `sessions.json` → `ccdId`.
+- **Master → session:** `create_trigger` with `persistent_session_id` = the role's id and `run_once_at` = one minute from now (UTC). It is delivered **into the existing session**, which wakes and works (test: trigger `trig_011FKVDoxHKGEvefk7MVvLXo`, run SUCCEEDED in the target session). **Never `fire_trigger`:** it starts a new, separate session instead (test: `trig_01QJCyXNdr6WQFZCPYqmFnpi`).
+- **Session → Master:** the session's report: its post-turn summary (status, what it did, what it needs) plus its commits and control-file updates. The Master reads it with `get_session` / `list_sessions`. Sessions do not create triggers to reply: a tested session refused, correctly, because a Master message grants local work only (rule 2).
+- **No waiting:** after sending, the Master sets `send_later` (about 10–20 min) to wake itself and read the report; it never polls in a loop.
+- **The owner sees it** on claude.ai/code: each session's badge goes working → done / waiting on you, with its one-line summary.
+- Limits: delivery takes 1–2 min (the scheduler checks each minute); each wake costs a session turn.
+- The sweep can't read cloud session transcripts (« not linked »); the Master reads reports with `get_session` instead.
 
 ## ON HOLD (owner)
 - citizen-prep-pro-next — the separate public/SEO (Next.js) repo; gets its own session later

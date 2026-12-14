@@ -6,8 +6,8 @@
 
 ## 🔒 RELEASE HOLD (owner's instruction, 2026-12-12)
 **Nothing is pushed, merged to a pushed branch, or deployed/made live until the
-Tekflow system is fully functional** (= sessions open on the owner's computer
-AND the first roll call passes, `LOCAL-SETUP.md` part D). This is on top of
+Tekflow system is fully functional** (= role sessions started from their start
+prompts AND each one reached by the Master, `STATE.md` § Messaging). This is on top of
 rule 1 and rule 5. GitHub access works again (2026-12-14); branch pushes are fine.
 
 ## 🚀 GoCivique v2 (owner, 2026-12-13): next big goal
