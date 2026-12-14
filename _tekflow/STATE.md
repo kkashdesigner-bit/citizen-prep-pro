@@ -27,6 +27,18 @@ Tekflow's protocol (§ 8: full text, recipient's title and id, what you want bac
 - **The owner sees it** on claude.ai/code: each session's badge goes working → done / waiting on you, with its one-line summary.
 - Limits: delivery takes 1–2 min (the scheduler checks each minute); each wake costs a session turn.
 - The sweep can't read cloud session transcripts (« not linked »); the Master reads reports with `get_session` instead.
+- **Proven end to end, 2026-12-14 21:24:** six « first message » triggers delivered into the six role sessions (all SUCCEEDED, same session ids); each session ran a turn 4–10 s after its delivery and is idle with nothing queued. The Master sees summaries, not transcripts: the « Received: » line itself is visible to the owner in each session on claude.ai/code.
+
+## Sessions running (started 2026-12-14 21:19, ids in `sessions.json`)
+| Session | Model | First look | Waiting for |
+|---|---|---|---|
+| 🧠 GoBrain | Opus | done | owner's go to draft rulings; Master to confirm knowledge-base edit scope and the Supabase tools |
+| 🎨 GoCreative | Opus | done | owner's go to finish `creative-compass.md` and write its audit; Master to answer 3 questions |
+| 🧪 GoLab | Sonnet | done | owner's go to catalogue the 22 skills in `lab/SKILLS-CATALOG.md` |
+| 🏗️ GoBuilder | Sonnet | done | owner's yes to `npm install`, then tests, lint, build (baseline) |
+| 🗄️ GoData | Sonnet | done | owner's go to review the baseline + announcements migrations, then auth on 7 edge functions |
+| 🛡️ GoSecurity | Opus | done | owner's go for the read-only security baseline; owner to rotate the 21st.dev key (repo is public) |
+First looks + first messages cost ≈ $5.0 in total. [2026-12-14]
 
 ## ON HOLD (owner)
 - citizen-prep-pro-next — the separate public/SEO (Next.js) repo; gets its own session later
