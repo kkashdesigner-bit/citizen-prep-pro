@@ -65,6 +65,12 @@ First looks + first messages cost ≈ $5.0 in total. [2026-12-14]
 ## Briefs in flight
 | Date | To | Topic | Brief file | Status |
 |---|---|---|---|---|
+| 2026-12-14 | 🧠 GoBrain | draft rulings (knowledge-base corrections proposed, not edited) | trigger `trig_01XyyJh1cQUEbZGWnNpPqZUo` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🎨 GoCreative | finish creative-compass.md + design audit; 3 questions in report | trigger `trig_017ZJ2F1uc2MBC2GpX1Tcitx` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🧪 GoLab | catalogue the 22 skills in lab/SKILLS-CATALOG.md | trigger `trig_01Fy2G36yPRbbWY1uMN6AMev` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🏗️ GoBuilder | baseline: npm ci, test, lint, tsc, build (no code change) | trigger `trig_0133Gj82BUiHzFk2miDXo3hB` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🗄️ GoData | review baseline + announcements migrations, auth in 7 edge functions | trigger `trig_012ZBuRY2FDUFUX3mwPKrqHf` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🛡️ GoSecurity | read-only security baseline | trigger `trig_01S9womgFnGAkr1VqATD9SN4` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
 | 2026-12-13 | GoBuilder + GoData | "What's New" broadcast | `handoffs/whats-new-broadcast.md` | DB part live; frontend waits for the release hold to lift |
 
 ## Waiting on the owner
