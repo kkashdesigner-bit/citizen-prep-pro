@@ -1,6 +1,6 @@
 # Brief — "What's New" broadcast notifications
 
-**Requested by:** owner. **Lead:** GoBuilder (App). **Co-owner:** GoData (Data). **Gate:** GoSecurity. **Status:** built on branch `claude/gocivique-design-ux-review-y7qkau`, not applied to prod, held for owner go.
+**Requested by:** owner. **Lead:** GoBuilder (App). **Co-owner:** GoData (Data). **Gate:** GoSecurity. **Status (2026-12-14):** database part LIVE (migration applied to prod on 2026-12-13 with the owner's go; one announcement sent to all 185 users). Frontend (megaphone icon, `announcement` type) is on branch `claude/gocivique-design-ux-review-y7qkau`, not deployed: waits for the release hold to lift.
 
 ## Goal
 Every user gets an in-app notification when a feature or update ships, with a short note on what changed. Connected users see it live.

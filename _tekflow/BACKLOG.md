@@ -6,10 +6,16 @@
 
 ## 🔒 RELEASE HOLD (owner's instruction, 2026-12-12)
 **Nothing is pushed, merged to a pushed branch, or deployed/made live until the
-Tekflow system is fully functional** (= the 4 local commits are pushed AND the
-sessions are running and coordinating). This is on top of rule 1 and rule 5.
-Current launch blocker: GitHub access to `kkashdesigner-bit/citizen-prep-pro`
-is 403 — reconnect, then the Master pushes and launches all sessions.
+Tekflow system is fully functional** (= sessions open on the owner's computer
+AND the first roll call passes, `LOCAL-SETUP.md` part D). This is on top of
+rule 1 and rule 5. GitHub access works again (2026-12-14); branch pushes are fine.
+
+## 🚀 GoCivique v2 (owner, 2026-12-13): next big goal
+| # | Demand | Owner | Source |
+|---|---|---|---|
+| V1 | Finish the v2 brainstorm → design doc → plan. Core question: why did users stop after July, and what brings exam candidates every month? (waits on Q1) | 🧭 Master + 🧠 GoBrain | owner |
+| V2 | v2 deep-scan: all question data (7,232 questions, 42k translations, duplicates, quality, `questions33`) and every part of the app (funnel, onboarding, gating, mobile, SEO). Read-only evidence for V1 | 🧠 GoBrain + 🗄️ GoData + 🏗️ GoBuilder | owner |
+| V3 | Check whether the Next.js SEO site (7,700 question pages) ever went live (Q3) | owner + 🧠 GoBrain | 2026-12-14 finding |
 
 ---
 
@@ -17,8 +23,9 @@ is 403 — reconnect, then the Master pushes and launches all sessions.
 | # | Demand | Owner | Source |
 |---|---|---|---|
 | C1 | Verify the Stripe webhook end-to-end (live test purchase; confirm `STRIPE_WEBHOOK_SECRET` + `checkout.session.completed`) | 🛡️ GoSecurity + 🗄️ GoData + owner | GAP-01 |
-| C2 | Remove the `/success` client-side self-upgrade (trust the webhook only) | 🗄️ GoData / 🏗️ GoBuilder | GAP-02 |
+| ~~C2~~ | ✅ DONE (confirmed 2026-12-13): `/success` no longer writes the tier, and column grants block it anyway | — | GAP-02 |
 | C3 | Enable Supabase leaked-password protection | owner / 🗄️ GoData | GAP-07 |
+| C4 | Rotate the 21st.dev "magic" API key (readable in `.mcp.json` on `main` since 2026-06-12), then read it from the local environment instead of the file | owner, then 🛡️ GoSecurity | 2026-12-13 finding |
 
 ## 🟠 High
 | # | Demand | Owner | Source |
@@ -33,7 +40,7 @@ is 403 — reconnect, then the Master pushes and launches all sessions.
 ## 🟡 Medium
 | # | Demand | Owner | Source |
 |---|---|---|---|
-| M1 | Install the 7 missing Tekflow skills (superpowers, expert-council, humanizer, impeccable, dataviz, svg-animation, micro-interaction) | 🧪 GoLab | REQUIRED-SKILLS |
+| M1 | Install the last 2 Tekflow skills in-project: dataviz, svg-animation (the other 5 are installed, 2026-12-13) | 🧪 GoLab | REQUIRED-SKILLS |
 | M2 | `npm audit fix`; remove unused `xlsx` + `@anthropic-ai/sdk` | 🏗️ GoBuilder | GAP-14 |
 | M3 | Merge duplicate `profiles` / `user_profile` tables | 🗄️ GoData | GAP-05 |
 | M4 | Drop orphan `questions33` table (confirm first) | 🗄️ GoData | GAP-06 |
