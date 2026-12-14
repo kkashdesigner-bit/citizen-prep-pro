@@ -30,6 +30,7 @@ Tekflow's protocol (§ 8: full text, recipient's title and id, what you want bac
 - **Proven end to end, 2026-12-14 21:24:** six « first message » triggers delivered into the six role sessions (all SUCCEEDED, same session ids); each session ran a turn 4–10 s after its delivery and is idle with nothing queued. The Master sees summaries, not transcripts: the « Received: » line itself is visible to the owner in each session on claude.ai/code.
 
 ## Sessions running (started 2026-12-14 21:19, ids in `sessions.json`)
+**22:03:** all six finished their first task. Unpushed work held in-session: GoBrain 536a757, GoLab e19b271, GoData 16dc225, GoSecurity 179f33e (none on GitHub at 22:03). Only the owner can push (« push » in that session's chat, rule 1). A new Master with `send_message` is planned: `handoffs/2026-12-14-master-takeover.md`.
 | Session | Model | First look | Waiting for |
 |---|---|---|---|
 | 🧠 GoBrain | Opus | done | owner's go to draft rulings; Master to confirm knowledge-base edit scope and the Supabase tools |
@@ -65,12 +66,12 @@ First looks + first messages cost ≈ $5.0 in total. [2026-12-14]
 ## Briefs in flight
 | Date | To | Topic | Brief file | Status |
 |---|---|---|---|---|
-| 2026-12-14 | 🧠 GoBrain | draft rulings (knowledge-base corrections proposed, not edited) | trigger `trig_01XyyJh1cQUEbZGWnNpPqZUo` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
-| 2026-12-14 | 🎨 GoCreative | finish creative-compass.md + design audit; 3 questions in report | trigger `trig_017ZJ2F1uc2MBC2GpX1Tcitx` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
-| 2026-12-14 | 🧪 GoLab | catalogue the 22 skills in lab/SKILLS-CATALOG.md | trigger `trig_01Fy2G36yPRbbWY1uMN6AMev` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
-| 2026-12-14 | 🏗️ GoBuilder | baseline: npm ci, test, lint, tsc, build (no code change) | trigger `trig_0133Gj82BUiHzFk2miDXo3hB` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
-| 2026-12-14 | 🗄️ GoData | review baseline + announcements migrations, auth in 7 edge functions | trigger `trig_012ZBuRY2FDUFUX3mwPKrqHf` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
-| 2026-12-14 | 🛡️ GoSecurity | read-only security baseline | trigger `trig_01S9womgFnGAkr1VqATD9SN4` | sent 21:39 (owner: « yes give them all their go »), local work only; report read at 22:03 |
+| 2026-12-14 | 🧠 GoBrain | draft rulings (knowledge-base corrections proposed, not edited) | trigger `trig_01XyyJh1cQUEbZGWnNpPqZUo` | done 21:43: RULINGS.md committed in-session (536a757), not pushed |
+| 2026-12-14 | 🎨 GoCreative | finish creative-compass.md + design audit; 3 questions in report | trigger `trig_017ZJ2F1uc2MBC2GpX1Tcitx` | finished 21:40, report ready to review (no commit reported) |
+| 2026-12-14 | 🧪 GoLab | catalogue the 22 skills in lab/SKILLS-CATALOG.md | trigger `trig_01Fy2G36yPRbbWY1uMN6AMev` | done 21:43: catalogue committed in-session (e19b271), not pushed |
+| 2026-12-14 | 🏗️ GoBuilder | baseline: npm ci, test, lint, tsc, build (no code change) | trigger `trig_0133Gj82BUiHzFk2miDXo3hB` | done 21:40: 28/28 tests, tsc + build pass, lint 109 errors / 38 warnings (same as the Master's run); no changes |
+| 2026-12-14 | 🗄️ GoData | review baseline + announcements migrations, auth in 7 edge functions | trigger `trig_012ZBuRY2FDUFUX3mwPKrqHf` | done 21:41: 2 reports in _tekflow/reports/data/ committed in-session (16dc225), not pushed; push needs GoSecurity's GO |
+| 2026-12-14 | 🛡️ GoSecurity | read-only security baseline | trigger `trig_01S9womgFnGAkr1VqATD9SN4` | done 21:41: baseline report committed in-session on security/baseline-2026-12-14 (179f33e), not pushed |
 | 2026-12-13 | GoBuilder + GoData | "What's New" broadcast | `handoffs/whats-new-broadcast.md` | DB part live; frontend waits for the release hold to lift |
 
 ## Waiting on the owner
