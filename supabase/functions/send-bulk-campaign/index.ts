@@ -341,11 +341,8 @@ async function sendEmail(apiKey: string, to: string, subject: string, html: stri
 }
 
 serve(async (req) => {
-  // Admin-only endpoint: service-role callers, users with custom secret header, or users with the 'admin' role.
-  const customAuthHeader = req.headers.get('x-custom-auth');
-  const isCustomAuthorized = customAuthHeader === 'GoCiviqueCampaignTriggerToken2026';
-
-  if (!isServiceRoleRequest(req) && !isCustomAuthorized) {
+  // Admin-only endpoint: service-role callers, or authenticated users with the 'admin' role.
+  if (!isServiceRoleRequest(req)) {
     const gateClient = createClient(
       Deno.env.get('SUPABASE_URL')!,
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
