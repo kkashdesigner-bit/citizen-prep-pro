@@ -20,8 +20,32 @@
       "Read(//c/Users/User/.claude/**)",
       "Bash(xargs head *)",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)",
-      "Bash(git push *)"
+      "Bash(git commit -m ' *)"
+    ]
+  },
+  "extraKnownMarketplaces": {
+    "superpowers-dev": {
+      "source": {
+        "source": "github",
+        "repo": "obra/superpowers",
+        "ref": "v7.0.2"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "superpowers@superpowers-dev": true
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),u=require('url');import(u.pathToFileURL(p.join(process.env.CLAUDE_PROJECT_DIR||process.cwd(),'_tekflow/hooks/skills-triggering/trigger.mjs')).href).then(m=>m.run()).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }
