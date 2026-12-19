@@ -5,6 +5,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUserProfile, GOAL_LABELS } from '@/hooks/useUserProfile';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useParcours } from '@/hooks/useParcours';
+import { isClassUnlocked } from '@/lib/classAccess';
+import { useLanguage } from '@/contexts/LanguageContext';
 import LearnSidebar from '@/components/learn/LearnSidebar';
 import ModulePath from '@/components/parcours/ModulePath';
 import SubscriptionGate from '@/components/SubscriptionGate';
@@ -43,6 +45,7 @@ export default function ParcoursPage() {
     const { user, loading: authLoading } = useAuth();
     const { profile, loading: profileLoading } = useUserProfile();
     const { tier, isPremium, loading: tierLoading } = useSubscription();
+    const { t } = useLanguage();
     const { classes, progress, loading: parcoursLoading } = useParcours();
 
     const [showGate, setShowGate] = useState(false);
@@ -67,24 +70,9 @@ export default function ParcoursPage() {
     );
 
     /* ─── Unlock logic (dynamic state derivation) ─── */
-    const isUnlocked = (clazz: any) => {
-        // Premium (and lifetime): can jump anywhere
-        if (isPremium) return true;
-
-        // Free: only Classes 1–4 are accessible (sequentially) — matches the
-        // 200-question free pool enforced server-side by RLS
-        if (tier === 'free') {
-            if (clazz.class_number > 4) return false;
-        }
-
-        // Sequential: Class 1 always open, others need previous class completed WITH passing score
-        if (clazz.class_number === 1) return true;
-        const prevClass = classes.find(c => c.class_number === clazz.class_number - 1);
-        if (!prevClass) return false;
-        const prevProgress = progress[prevClass.id];
-        // Must be completed AND have a passing score (>= 60%)
-        return prevProgress?.status === 'completed' && (prevProgress?.score ?? 0) >= 60;
-    };
+    // Shared rule (lib/classAccess): free = classes 1–4 one by one (score >= 60),
+    // standard = sequential, premium/lifetime = open.
+    const isUnlocked = (clazz: any) => isClassUnlocked(tier, clazz, classes, progress);
 
     const handleClassClick = (clazz: any) => {
         if (isUnlocked(clazz)) {
@@ -217,7 +205,7 @@ export default function ParcoursPage() {
                             )}
                             {tier === 'free' && (
                                 <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-white/70 bg-white/10 px-3 py-1 rounded-full">
-                                    <Lock className="w-3.5 h-3.5" /> Accès gratuit : Classes 1 à 4 · 200 questions offertes
+                                    <Lock className="w-3.5 h-3.5" /> {t('parcours.freeAccessBadge')}
                                 </div>
                             )}
                         </div>

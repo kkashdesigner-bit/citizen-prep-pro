@@ -1,3 +1,4 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -32,7 +33,8 @@ const TIER_CONFIG = {
 } as const;
 
 const TIER_FEATURES: Record<string, string[]> = {
-    free: ['10 classes gratuites', '1 examen complet/jour', 'Progression séquentielle'],
+    // i18n keys for the free tier (rendered through t(); non-key strings fall back to themselves)
+    free: ['pricing.feat.classes10', 'pricing.feat.exam1', 'gate.free.sequential'],
     standard: ['Parcours complet 1→100', 'Examens blancs illimités', 'Mode entraînement'],
     premium: ['Tout dans Standard', 'Accès libre entre classes', 'Traduction instantanée', 'Catégories ciblées'],
 };
@@ -42,6 +44,7 @@ export default function SettingsPage() {
     const { user, displayName, avatarUrl } = useAuth();
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
     const { tier, isPremium, isStandardOrAbove, loading: subLoading } = useSubscription();
+    const { t } = useLanguage();
 
     /* ── Profile state ── */
     const [firstName, setFirstName] = useState('');
@@ -449,7 +452,7 @@ export default function SettingsPage() {
                                         <ul className="mt-4 space-y-2">
                                             {(TIER_FEATURES[tier] || TIER_FEATURES.free).map((f, i) => (
                                                 <li key={i} className="flex items-center gap-2 text-sm text-[var(--dash-text)]">
-                                                    <Check className="h-4 w-4 text-green-500 shrink-0" /> {f}
+                                                    <Check className="h-4 w-4 text-green-500 shrink-0" /> {t(f)}
                                                 </li>
                                             ))}
                                         </ul>

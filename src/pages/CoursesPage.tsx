@@ -4,6 +4,7 @@ import SEOHead from '@/components/SEOHead';
 import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useParcours, type ParcoursClass } from '@/hooks/useParcours';
+import { isClassUnlocked } from '@/lib/classAccess';
 import { useClassDetail } from '@/hooks/useClassDetail';
 import { Question, getCorrectAnswerText } from '@/lib/types';
 import LearnSidebar from '@/components/learn/LearnSidebar';
@@ -693,15 +694,11 @@ export default function CoursesPage() {
     return counts;
   }, [classes]);
 
-  const isUnlocked = useCallback((clazz: ParcoursClass) => {
-    if (tier === 'premium' || tier === 'lifetime') return true;
-    if (tier === 'free' && clazz.class_number > 10) return false;
-    if (clazz.class_number === 1) return true;
-    const prev = classes.find(c => c.class_number === clazz.class_number - 1);
-    if (!prev) return false;
-    const pp = progress[prev.id];
-    return pp?.status === 'completed' && (pp?.score ?? 0) >= 60;
-  }, [tier, classes, progress]);
+  // Shared rule (lib/classAccess) — same as ParcoursPage and the quiz gate.
+  const isUnlocked = useCallback(
+    (clazz: ParcoursClass) => isClassUnlocked(tier, clazz, classes, progress),
+    [tier, classes, progress],
+  );
 
   const handleCardClick = (clazz: ParcoursClass) => {
     if (isUnlocked(clazz)) setSelectedClassId(clazz.id);

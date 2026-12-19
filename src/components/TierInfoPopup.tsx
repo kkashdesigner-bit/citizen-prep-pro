@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useSubscription, SubscriptionTier } from '@/hooks/useSubscription';
+import { useLanguage } from '@/contexts/LanguageContext';
 import {
   Check, X as XIcon, Lock, ArrowRight, Sparkles,
   GraduationCap, Route, BookOpen, Info
@@ -25,7 +26,7 @@ interface TierContextContent {
   upgradeTier: 'standard' | 'premium';
 }
 
-function getContent(tier: SubscriptionTier, context: TierContext): TierContextContent | null {
+function getContent(tier: SubscriptionTier, context: TierContext, t: (key: string) => string): TierContextContent | null {
   if (tier === 'premium' || tier === 'lifetime') return null; // Premium & lifetime see nothing
 
   if (tier === 'free') {
@@ -35,12 +36,12 @@ function getContent(tier: SubscriptionTier, context: TierContext): TierContextCo
           title: 'Forfait Gratuit',
           subtitle: 'Voici ce que vous pouvez faire dans le Parcours',
           allowed: [
-            'Classes 1 à 10 — accès séquentiel',
+            t('tier.free.parcoursAllowed'),
             '1 examen blanc par jour',
             'Démo gratuite illimitée',
           ],
           blocked: [
-            'Classes 11 à 100 verrouillées',
+            t('tier.free.parcoursBlocked'),
             'Mode entraînement par catégorie',
             'Traduction instantanée',
           ],
@@ -68,12 +69,12 @@ function getContent(tier: SubscriptionTier, context: TierContext): TierContextCo
           title: 'Forfait Gratuit',
           subtitle: 'Vos limites pour les cours',
           allowed: [
-            '10 premiers cours accessibles',
+            t('tier.free.coursesAllowed'),
             'Flashcards et quiz intégrés',
             'Progression séquentielle',
           ],
           blocked: [
-            'Cours 11 à 100 verrouillés',
+            t('tier.free.coursesBlocked'),
             'Navigation libre entre les cours (Premium)',
             'Traduction instantanée (Premium)',
           ],
@@ -160,6 +161,7 @@ const TIER_COLORS: Record<SubscriptionTier, { bg: string; border: string; accent
 
 export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps) {
   const { tier, loading } = useSubscription();
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
 
   const storageKey = `tier_info_seen_${context}_${tier}`;
@@ -188,7 +190,7 @@ export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps
 
   if (loading || tier === 'premium' || tier === 'lifetime') return null;
 
-  const content = getContent(tier, context);
+  const content = getContent(tier, context, t);
   if (!content) return null;
 
   const ContextIcon = CONTEXT_ICONS[context];

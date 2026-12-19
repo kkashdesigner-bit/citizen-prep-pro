@@ -11,6 +11,7 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
 import { ExamLevel, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
+import { isClassIdUnlocked } from '@/lib/classAccess';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
@@ -85,7 +86,28 @@ export default function Quiz() {
       navigate('/onboarding', { replace: true });
     }
   }, [user, profile, authLoading, profileLoading, navigate]);
-  const { updateProgress: updateClassProgress } = useParcours();
+  const {
+    updateProgress: updateClassProgress,
+    classes: parcoursClasses,
+    progress: parcoursProgress,
+    ready: parcoursReady,
+  } = useParcours();
+
+  // --- Parcours class access (/quiz?classId=…) ---
+  // Free users may only open classes the Parcours UI unlocks for them (shared
+  // rule in lib/classAccess). Decided BEFORE any class question is fetched.
+  // Standard/Premium/Lifetime are not gated here (unchanged behaviour).
+  const classAccess: 'none' | 'pending' | 'allowed' | 'denied' = !classIdParam
+    ? 'none'
+    : (authLoading || tierLoading)
+      ? 'pending'
+      : tier !== 'free'
+        ? 'allowed'
+        : (profileLoading || !parcoursReady)
+          ? 'pending'
+          : isClassIdUnlocked(tier, classIdParam, parcoursClasses, parcoursProgress)
+            ? 'allowed'
+            : 'denied';
   const [examsTakenToday, setExamsTakenToday] = useState<number | null>(null);
 
   useEffect(() => {
@@ -160,6 +182,7 @@ export default function Quiz() {
     freshOnly: freshOnlyParam,
     hardMode: hardModeParam,
     adaptive: adaptiveParam,
+    enabled: classAccess === 'none' || classAccess === 'allowed',
   });
 
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -463,6 +486,26 @@ export default function Quiz() {
     sessionStorage.removeItem('quizErrors');
     navigate('/');
   }, [navigate]);
+
+  // ─── Locked Parcours class: paywall only, no questions were fetched ───
+  if (classAccess === 'denied') {
+    return (
+      <div className="min-h-screen bg-background">
+        <div className="sticky top-0 z-50 bg-white border-b border-slate-200 h-14 flex items-center px-4">
+          <button onClick={() => navigate('/parcours')} className="text-slate-500 hover:text-slate-800 flex items-center gap-2 text-sm font-medium">
+            <X className="h-4 w-4" /> {t('quiz.lockedClass.back')}
+          </button>
+        </div>
+        <SubscriptionGate
+          open
+          onOpenChange={(open) => { if (!open) navigate('/parcours'); }}
+          requiredTier="standard"
+          featureLabel={t('quiz.lockedClass.feature')}
+          context="classes"
+        />
+      </div>
+    );
+  }
 
   // ─── Loading State ───
   if (loading || tierLoading) {

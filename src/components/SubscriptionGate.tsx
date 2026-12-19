@@ -253,7 +253,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
               <div>
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Forfait Gratuit Actuel</p>
                 <div className="flex flex-wrap gap-x-3.5 gap-y-1 mt-1">
-                  {['1 examen/jour', '10 classes', 'Progression séquentielle'].map((f) => (
+                  {[t('gate.free.exam1'), t('gate.free.classes'), t('gate.free.sequential')].map((f) => (
                     <span key={f} className="text-[11px] text-slate-500 flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />{f}
                     </span>

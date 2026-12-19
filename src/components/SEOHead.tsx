@@ -121,7 +121,7 @@ export default function SEOHead({
                 "price": "0",
                 "priceCurrency": "EUR",
                 "name": "Gratuit",
-                "description": "1 examen démo, 10 classes, accès limité",
+                "description": "1 examen démo, 4 classes, accès limité",
                 "availability": "https://schema.org/InStock"
             },
             {
@@ -189,7 +189,7 @@ export default function SEOHead({
                 "@type": "Offer",
                 "price": "0",
                 "priceCurrency": "EUR",
-                "description": "Essai gratuit — 1 examen démo, 10 classes",
+                "description": "Essai gratuit — 1 examen démo, 4 classes",
                 "availability": "https://schema.org/InStock"
             },
             {

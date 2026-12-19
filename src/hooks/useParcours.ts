@@ -28,9 +28,14 @@ export function useParcours() {
     const [questionCounts, setQuestionCounts] = useState<Record<string, number>>({});
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    // Which user/goal the current data belongs to. Lets callers tell "loaded for
+    // this user" apart from the render between auth resolving and the refetch.
+    const fetchKey = user ? `${user.id}:${profile?.goal_type || 'naturalisation'}` : null;
+    const [loadedKey, setLoadedKey] = useState<string | null | undefined>(undefined);
 
     const fetchParcoursData = useCallback(async () => {
         if (!user) {
+            setLoadedKey(null);
             setLoading(false);
             return;
         }
@@ -59,7 +64,6 @@ export function useParcours() {
             if (!pathId) {
                 setClasses([]);
                 setProgress({});
-                setLoading(false);
                 return;
             }
 
@@ -107,9 +111,10 @@ export function useParcours() {
             console.error('Error fetching parcours:', err);
             setError(err.message);
         } finally {
+            setLoadedKey(fetchKey);
             setLoading(false);
         }
-    }, [user, profile]);
+    }, [user, profile, fetchKey]);
 
     useEffect(() => {
         fetchParcoursData();
@@ -162,5 +167,8 @@ export function useParcours() {
         }
     };
 
-    return { classes, progress, questionCounts, loading, error, updateProgress, refetch: fetchParcoursData };
+    /** True once data has been fetched for the current user + goal (not just "not loading"). */
+    const ready = !loading && loadedKey === fetchKey;
+
+    return { classes, progress, questionCounts, loading, ready, error, updateProgress, refetch: fetchParcoursData };
 }

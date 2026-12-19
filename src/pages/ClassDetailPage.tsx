@@ -10,6 +10,8 @@ import {
     ArrowLeft, BookOpen, BrainCircuit, ChevronRight, XCircle, Lock, Trophy
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { isClassUnlocked, FREE_CLASS_LIMIT } from '@/lib/classAccess';
 
 export default function ClassDetailPage() {
     const { id } = useParams();
@@ -18,32 +20,28 @@ export default function ClassDetailPage() {
     const { tier, loading: tierLoading } = useSubscription();
 
     const { data: classData, loading: detailLoading, error } = useClassDetail(id);
-    const { classes, progress } = useParcours();
+    const { classes, progress, ready: parcoursReady } = useParcours();
+    const { t } = useLanguage();
 
     const [showGate, setShowGate] = useState(false);
     const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
     const [gateLabel, setGateLabel] = useState('');
 
-    // ── Tier enforcement: free users blocked from class 11+ ──
+    // ── Tier enforcement: shared rule (lib/classAccess) ──
+    // Standard keeps this page's historical rule: previous class completed,
+    // no minimum score (standardMinPrevScore: 0).
     useEffect(() => {
-        if (tierLoading || !classData) return;
+        if (tierLoading || !classData || !parcoursReady) return;
+        if (isClassUnlocked(tier, classData, classes, progress, { standardMinPrevScore: 0 })) return;
 
-        if (tier === 'free' && classData.class_number > 10) {
-            setGateLabel(`Classe ${classData.class_number} — ${classData.title}`);
-            setGateTier('standard');
-            setShowGate(true);
-        }
-
-        // Sequential lock for non-premium: check previous class
-        if (tier !== 'premium' && classData.class_number > 1) {
-            const prevClass = classes.find(c => c.class_number === classData.class_number - 1);
-            if (prevClass && progress[prevClass.id]?.status !== 'completed') {
-                setGateLabel(`Classe ${classData.class_number} — Terminez d'abord la classe précédente`);
-                setGateTier(tier === 'free' ? 'standard' : 'standard');
-                setShowGate(true);
-            }
-        }
-    }, [tierLoading, tier, classData, classes, progress]);
+        const n = String(classData.class_number);
+        const beyondFree = tier === 'free' && classData.class_number > FREE_CLASS_LIMIT;
+        setGateLabel(beyondFree
+            ? t('classDetail.gate.locked').replace('{n}', n).replace('{title}', classData.title)
+            : t('classDetail.gate.finishPrevious').replace('{n}', n));
+        setGateTier('standard');
+        setShowGate(true);
+    }, [tierLoading, tier, classData, classes, progress, parcoursReady, t]);
 
     const renderInline = (text: string) => {
         const parts = text.split(/(\*\*.*?\*\*)/g);

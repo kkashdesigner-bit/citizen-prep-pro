@@ -42,6 +42,8 @@ export interface UseQuizOptions {
   hardMode?: boolean;
   /** Adaptive mode — interleave hard questions proportionally to session accuracy */
   adaptive?: boolean;
+  /** When false, nothing is fetched and loading stays true (e.g. waiting on an access check). Default true. */
+  enabled?: boolean;
 }
 
 const DEMO_QUESTIONS_PER_EXAM = 20;
@@ -146,6 +148,7 @@ export function useQuiz({
   freshOnly = false,
   hardMode = false,
   adaptive = false,
+  enabled = true,
 }: UseQuizOptions = {}) {
   const { user } = useAuth();
   const { language } = useLanguage();
@@ -163,6 +166,11 @@ export function useQuiz({
   const shouldSaveAnswers = mode !== 'demo';
 
   useEffect(() => {
+    if (!enabled) {
+      setQuestions([]);
+      setLoading(true);
+      return;
+    }
     const fetchQuestions = async () => {
       setLoading(true);
       setError(null);
@@ -630,7 +638,7 @@ export function useQuiz({
 
     fetchQuestions();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, subcategory, user, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
+  }, [category, subcategory, user, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive, enabled]);
 
   /** Save a single answer to user_answers table and update SM-2 review schedule (skipped in demo mode) */
   const saveAnswer = useCallback(
