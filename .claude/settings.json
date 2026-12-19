@@ -20,8 +20,7 @@
       "Read(//c/Users/User/.claude/**)",
       "Bash(xargs head *)",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)",
-      "Bash(git push *)"
+      "Bash(git commit -m ' *)"
     ]
   },
   "extraKnownMarketplaces": {
