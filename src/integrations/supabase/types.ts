@@ -39,6 +39,45 @@ export type Database = {
   }
   public: {
     Tables: {
+      access_grants: {
+        Row: {
+          amount_cents: number | null
+          created_at: string
+          ends_at: string | null
+          id: string
+          level: string
+          revoked_at: string | null
+          source: string
+          starts_at: string
+          stripe_ref: string | null
+          user_id: string
+        }
+        Insert: {
+          amount_cents?: number | null
+          created_at?: string
+          ends_at?: string | null
+          id?: string
+          level: string
+          revoked_at?: string | null
+          source: string
+          starts_at?: string
+          stripe_ref?: string | null
+          user_id: string
+        }
+        Update: {
+          amount_cents?: number | null
+          created_at?: string
+          ends_at?: string | null
+          id?: string
+          level?: string
+          revoked_at?: string | null
+          source?: string
+          starts_at?: string
+          stripe_ref?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       active_sessions: {
         Row: {
           session_id: string
@@ -396,6 +435,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          access_until: string | null
           avatar_url: string | null
           created_at: string
           credits: number
@@ -406,6 +446,7 @@ export type Database = {
           exam_history: Json | null
           id: string
           is_subscribed: boolean
+          plan_level: string | null
           preferred_language: string | null
           stripe_customer_id: string | null
           stripe_subscription_id: string | null
@@ -416,6 +457,7 @@ export type Database = {
           weak_category: string | null
         }
         Insert: {
+          access_until?: string | null
           avatar_url?: string | null
           created_at?: string
           credits?: number
@@ -426,6 +468,7 @@ export type Database = {
           exam_history?: Json | null
           id: string
           is_subscribed?: boolean
+          plan_level?: string | null
           preferred_language?: string | null
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
@@ -436,6 +479,7 @@ export type Database = {
           weak_category?: string | null
         }
         Update: {
+          access_until?: string | null
           avatar_url?: string | null
           created_at?: string
           credits?: number
@@ -446,6 +490,7 @@ export type Database = {
           exam_history?: Json | null
           id?: string
           is_subscribed?: boolean
+          plan_level?: string | null
           preferred_language?: string | null
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
@@ -905,6 +950,13 @@ export type Database = {
         Returns: Json
       }
       ensure_daily_question: { Args: never; Returns: undefined }
+      get_my_access: {
+        Args: never
+        Returns: {
+          access_until: string | null
+          level: string
+        }[]
+      }
       has_paid_access: { Args: never; Returns: boolean }
       has_role: {
         Args: {

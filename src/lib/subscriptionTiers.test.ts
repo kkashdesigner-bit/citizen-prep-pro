@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveTier } from './subscriptionTiers';
+import { resolveTier, levelLabel } from './subscriptionTiers';
 
 describe('resolveTier', () => {
   it('maps current and legacy tier names', () => {
@@ -17,5 +17,17 @@ describe('resolveTier', () => {
 
   it('missing row → free', () => {
     expect(resolveTier(null)).toBe('free');
+  });
+});
+
+describe('levelLabel', () => {
+  const t = (k: string) => k;
+  it('labels each access level, lifetime only for Complet', () => {
+    expect(levelLabel(t, 'free')).toBe('plan.free');
+    expect(levelLabel(t, 'essentiel')).toBe('plan.essentiel');
+    expect(levelLabel(t, 'complet')).toBe('plan.complet');
+    expect(levelLabel(t, 'complet', true)).toBe('plan.lifetime');
+    expect(levelLabel(t, 'essentiel', true)).toBe('plan.essentiel');
+    expect(levelLabel(t, null)).toBe('plan.free');
   });
 });

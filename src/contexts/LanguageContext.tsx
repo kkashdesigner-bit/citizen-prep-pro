@@ -7,6 +7,10 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'plan.free': "Gratuit",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "Accès à vie",
     'courses.locked.title': "Ce cours n'est pas inclus dans votre formule",
     'courses.locked.desc': "Passez à une formule qui l'inclut pour lire ce cours.",
     'checkout.lifetimeOwner': "Vous avez déjà l'accès à vie : tout est inclus.",
@@ -837,6 +841,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'plan.free': "Free",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "Lifetime access",
     'courses.locked.title': "This lesson is not included in your plan",
     'courses.locked.desc': "Switch to a plan that includes it to read this lesson.",
     'checkout.lifetimeOwner': "You already have lifetime access: everything is included.",
@@ -1661,6 +1669,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'plan.free': "مجاني",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "وصول مدى الحياة",
     'courses.locked.title': "هذا الدرس غير مشمول في خطتك",
     'courses.locked.desc': "انتقل إلى خطة تشمله لقراءة هذا الدرس.",
     'checkout.lifetimeOwner': "لديك بالفعل وصول مدى الحياة: كل شيء مشمول.",
@@ -2485,6 +2497,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'plan.free': "Gratis",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "Acceso de por vida",
     'courses.locked.title': "Esta lección no está incluida en tu plan",
     'courses.locked.desc': "Cambia a un plan que la incluya para leer esta lección.",
     'checkout.lifetimeOwner': "Ya tienes acceso de por vida: todo está incluido.",
@@ -3309,6 +3325,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'plan.free': "Gratuito",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "Acesso vitalício",
     'courses.locked.title': "Esta lição não está incluída no seu plano",
     'courses.locked.desc': "Mude para um plano que a inclua para ler esta lição.",
     'checkout.lifetimeOwner': "Já tem acesso vitalício: está tudo incluído.",
@@ -4133,6 +4153,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'plan.free': "免费",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "终身访问",
     'courses.locked.title': "您的方案不包含此课程",
     'courses.locked.desc': "请更换为包含此课程的方案后阅读。",
     'checkout.lifetimeOwner': "您已拥有终身访问：全部内容均已包含。",
@@ -4957,6 +4981,10 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'plan.free': "Ücretsiz",
+    'plan.essentiel': "Essentiel",
+    'plan.complet': "Complet",
+    'plan.lifetime': "Ömür boyu erişim",
     'courses.locked.title': "Bu ders planınıza dahil değil",
     'courses.locked.desc': "Bu dersi okumak için onu içeren bir plana geçin.",
     'checkout.lifetimeOwner': "Zaten ömür boyu erişiminiz var: her şey dahil.",

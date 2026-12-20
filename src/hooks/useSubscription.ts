@@ -4,18 +4,55 @@ import { supabase } from '@/integrations/supabase/client';
 import { resolveTier } from '@/lib/subscriptionTiers';
 import { FREE_QUESTION_LIMIT } from '@/lib/pricing';
 
+/** @deprecated legacy tier names; use `AccessLevel` (+ `isLifetime`). */
 export type SubscriptionTier = 'free' | 'standard' | 'premium' | 'lifetime';
 
-/** Retry policy for reading the tier (exported for tests). */
+/** Access level as returned by the `get_my_access` RPC. */
+export type AccessLevel = 'free' | 'essentiel' | 'complet';
+
+/** Retry policy for reading the access (exported for tests). */
 export const SUBSCRIPTION_RETRY = { attempts: 3, delayMs: 800 };
+
+type Access = { level: AccessLevel; accessUntil: Date | null; lifetime: boolean };
+
+const FREE_ACCESS: Access = { level: 'free', accessUntil: null, lifetime: false };
+
+/** One row of get_my_access → Access. No row / unknown level → free. */
+function accessFromRpc(rows: unknown): Access {
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  const level = (row as { level?: string } | null | undefined)?.level;
+  if (level !== 'essentiel' && level !== 'complet') return FREE_ACCESS;
+  const until = (row as { access_until?: string | null }).access_until ?? null;
+  return {
+    level,
+    accessUntil: until ? new Date(until) : null,
+    lifetime: level === 'complet' && until === null,
+  };
+}
+
+/** Legacy profiles.subscription_tier → Access (used only while the RPC is missing). */
+function accessFromTier(tier: SubscriptionTier): Access {
+  switch (tier) {
+    case 'lifetime': return { level: 'complet', accessUntil: null, lifetime: true };
+    case 'premium': return { level: 'complet', accessUntil: null, lifetime: false };
+    case 'standard': return { level: 'essentiel', accessUntil: null, lifetime: false };
+    default: return FREE_ACCESS;
+  }
+}
+
+function tierFromAccess(a: Access): SubscriptionTier {
+  if (a.level === 'essentiel') return 'standard';
+  if (a.level === 'complet') return a.lifetime ? 'lifetime' : 'premium';
+  return 'free';
+}
 
 export function useSubscription() {
   const { user, loading: authLoading } = useAuth();
   const userId = user?.id ?? null;
-  const [state, setState] = useState<{ ownerId: string | null; tier: SubscriptionTier }>({ ownerId: null, tier: 'free' });
+  const [state, setState] = useState<{ ownerId: string | null; access: Access }>({ ownerId: null, access: FREE_ACCESS });
   const [uniqueQuestionsAnswered, setUniqueQuestionsAnswered] = useState(0);
   const [fetching, setFetching] = useState(true);
-  // refresh(): re-read the tier in place (e.g. after a plan change) without
+  // refresh(): re-read the access in place (e.g. after a plan change) without
   // flipping the whole app back to a loading state.
   const [nonce, setNonce] = useState(0);
   const silentRef = useRef(false);
@@ -24,7 +61,7 @@ export function useSubscription() {
   useEffect(() => {
     if (authLoading) return;
     if (!userId) {
-      setState({ ownerId: null, tier: 'free' });
+      setState({ ownerId: null, access: FREE_ACCESS });
       setUniqueQuestionsAnswered(0);
       setFetching(false);
       return;
@@ -35,28 +72,35 @@ export function useSubscription() {
     silentRef.current = false;
 
     const fetchSubscriptionData = async () => {
-      // Read the tier, retrying on errors. On total failure keep the last
-      // known tier for this user instead of silently dropping to free.
-      let resolved: SubscriptionTier | null = null;
+      // Read the access, retrying on errors. On total failure keep the last
+      // known access for this user instead of silently dropping to free.
+      let resolved: Access | null = null;
       for (let i = 0; i < SUBSCRIPTION_RETRY.attempts && !cancelled; i++) {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('subscription_tier, is_subscribed')
-          .eq('id', userId)
-          .maybeSingle();
-        if (!error) { resolved = resolveTier(data); break; }
-        console.error('Error fetching subscription data:', error);
+        const { data, error } = await supabase.rpc('get_my_access');
+        if (!error) { resolved = accessFromRpc(data); break; }
+        let lastError: unknown = error;
+        if (error.code === 'PGRST202') {
+          // Older backend → compatibility read.
+          const fb = await supabase
+            .from('profiles')
+            .select('subscription_tier, is_subscribed')
+            .eq('id', userId)
+            .maybeSingle();
+          if (!fb.error) { resolved = accessFromTier(resolveTier(fb.data)); break; }
+          lastError = fb.error;
+        }
+        console.error('Error fetching subscription data:', lastError);
         if (i < SUBSCRIPTION_RETRY.attempts - 1) await new Promise(r => setTimeout(r, SUBSCRIPTION_RETRY.delayMs));
       }
       if (cancelled) return;
 
       if (resolved) {
-        setState({ ownerId: userId, tier: resolved });
+        setState({ ownerId: userId, access: resolved });
       } else {
-        setState(prev => (prev.ownerId === userId ? prev : { ownerId: userId, tier: 'free' }));
+        setState(prev => (prev.ownerId === userId ? prev : { ownerId: userId, access: FREE_ACCESS }));
       }
 
-      const effective = resolved ?? 'free';
+      const effective = resolved?.level ?? 'free';
       if (effective === 'free') {
         const { data: answeredData } = await supabase
           .from('user_answers' as any)
@@ -78,28 +122,36 @@ export function useSubscription() {
     return () => { cancelled = true; };
   }, [userId, authLoading, nonce]);
 
-  // A different user than the one the tier belongs to → still loading, never
-  // show the previous account's tier.
+  // A different user than the one the access belongs to → still loading,
+  // never show the previous account's access.
   const stale = !!userId && state.ownerId !== userId;
-  const tier: SubscriptionTier = stale ? 'free' : state.tier;
+  const access: Access = stale ? FREE_ACCESS : state.access;
   const loading = authLoading || fetching || stale;
 
-  const isLifetime   = tier === 'lifetime';
-  const isPremium    = tier === 'premium' || tier === 'lifetime';
-  const isStandardOrAbove = tier === 'standard' || tier === 'premium' || tier === 'lifetime';
-  const isQuestionsLimitReached = !loading && tier === 'free' && uniqueQuestionsAnswered >= FREE_QUESTION_LIMIT;
+  const level = access.level;
+  const accessUntil = access.accessUntil;
+  const isLifetime = access.lifetime;
+  const isEssentielOrAbove = level !== 'free';
+  const isComplet = level === 'complet';
+  const tier = tierFromAccess(access);
+  const isQuestionsLimitReached = !loading && level === 'free' && uniqueQuestionsAnswered >= FREE_QUESTION_LIMIT;
 
   return {
-    tier,
+    level,
+    accessUntil,
     isLifetime,
-    isPremium,
-    isStandardOrAbove,
+    isEssentielOrAbove,
+    isComplet,
     isQuestionsLimitReached,
     uniqueQuestionsAnswered,
-    // backward-compat aliases
-    isTier1OrAbove: isStandardOrAbove,
-    isTier2: isPremium,
     loading,
     refresh,
+    /** @deprecated use `level` / `isLifetime` */
+    tier,
+    // backward-compat aliases
+    isStandardOrAbove: isEssentielOrAbove,
+    isPremium: isComplet,
+    isTier1OrAbove: isEssentielOrAbove,
+    isTier2: isComplet,
   };
 }
