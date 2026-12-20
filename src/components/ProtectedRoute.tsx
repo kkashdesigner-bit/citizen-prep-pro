@@ -15,7 +15,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to={`/auth?redirect=${encodeURIComponent(location.pathname)}`} replace />;
   }
 
-  if (isQuestionsLimitReached) {
+  // Settings (account, language, deletion) stays reachable behind the wall.
+  const wallExempt = location.pathname.startsWith('/settings');
+  if (isQuestionsLimitReached && !wallExempt) {
     return <SubscriptionLimitWall />;
   }
 
