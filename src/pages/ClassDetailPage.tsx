@@ -95,12 +95,15 @@ export default function ClassDetailPage() {
         }).filter(Boolean);
     };
 
-    if (access?.status === 'denied') {
+    // Server-side refusal (get_class_content returned NULL) counts as denied too.
+    const serverLocked = access?.status === 'allowed' && !!classData?.locked;
+    if (access?.status === 'denied' || serverLocked) {
         const parcoursClass = classes.find(c => c.id === id);
-        const n = String(access.classNumber ?? parcoursClass?.class_number ?? '');
-        const label = access.reason === 'beyond_free'
+        const n = String((access?.status === 'denied' ? access.classNumber : undefined) ?? parcoursClass?.class_number ?? '');
+        const reason = access?.status === 'denied' ? access.reason : 'unknown';
+        const label = reason === 'beyond_free'
             ? t('classDetail.gate.locked').replace('{n}', n).replace('{title}', parcoursClass?.title ?? '')
-            : access.reason === 'finish_previous'
+            : reason === 'finish_previous'
                 ? t('classDetail.gate.finishPrevious').replace('{n}', n)
                 : t('quiz.gate.feature.classes');
         return (

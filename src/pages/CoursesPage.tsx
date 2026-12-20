@@ -516,6 +516,7 @@ function Flashcards({ terms }: { terms: { term: string; context: string }[] }) {
 function CourseDetail({ classId, onBack }: { classId: string; onBack: () => void }) {
   const navigate = useNavigate();
   const { data, loading, error } = useClassDetail(classId);
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabKey>('contenu');
   const [bookmarks, setBookmarks] = useState(getBookmarks);
 
@@ -530,6 +531,18 @@ function CourseDetail({ classId, onBack }: { classId: string; onBack: () => void
       <h3 className="font-bold text-slate-900">Erreur de chargement</h3>
       <p className="text-sm text-slate-500 mt-1">{error || 'Cours introuvable.'}</p>
       <Button onClick={onBack} variant="outline" className="mt-6 rounded-xl">Retour</Button>
+    </div>
+  );
+
+  if (data.locked) return (
+    <div className="text-center py-20">
+      <Lock className="w-12 h-12 text-slate-300 mx-auto mb-4" />
+      <h3 className="font-bold text-slate-900">{t('courses.locked.title')}</h3>
+      <p className="text-sm text-slate-500 mt-1">{t('courses.locked.desc')}</p>
+      <div className="flex gap-3 justify-center mt-6">
+        <Button onClick={onBack} variant="outline" className="rounded-xl">{t('quiz.gate.back')}</Button>
+        <Button onClick={() => navigate('/settings?tab=billing')} className="rounded-xl bg-[#0055A4] hover:bg-[#1B6ED6] text-white">{t('settings.plan.title')}</Button>
+      </div>
     </div>
   );
 

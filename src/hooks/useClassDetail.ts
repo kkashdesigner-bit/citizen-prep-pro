@@ -10,6 +10,23 @@ export interface ClassDetailData {
     estimated_minutes: number;
     content_markdown: string;
     questions: Question[];
+    /** Server refused the lesson content (get_class_content returned NULL). */
+    locked: boolean;
+}
+
+const CLASS_COLUMNS = 'id, path_id, class_number, title, description, estimated_minutes, created_at';
+
+/** Lesson text from get_class_content: a string, an object or a one-row array. */
+function contentFrom(data: unknown): string | null {
+    if (data == null) return null;
+    if (typeof data === 'string') return data;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row && typeof row === 'object') {
+        const r = row as Record<string, unknown>;
+        const v = r.content ?? r.content_markdown ?? r.get_class_content;
+        return typeof v === 'string' ? v : null;
+    }
+    return null;
 }
 
 const QUESTIONS_PER_CLASS = 5;
@@ -44,10 +61,10 @@ export function useClassDetail(classId?: string) {
 
         setLoading(true);
         try {
-            // 1. Fetch core class info
+            // 1. Class metadata only (explicit columns: the lesson text is not read here)
             const { data: classInfo, error: classInfoErr } = await (supabase as any)
                 .from('classes')
-                .select('*')
+                .select(CLASS_COLUMNS)
                 .eq('id', classId)
                 .maybeSingle();
 
@@ -56,7 +73,37 @@ export function useClassDetail(classId?: string) {
                 throw new Error("Classe introuvable.");
             }
 
-            // 2. Content is stored directly on the classes row
+            // 2. Lesson text through get_class_content (the server decides access).
+            //    NULL → locked. Older backends use the compatibility
+            //    path below.
+            let content: string | null;
+            const { data: rpcData, error: rpcErr } = await (supabase as any)
+                .rpc('get_class_content', { p_class_id: classId });
+            if (rpcErr && rpcErr.code === 'PGRST202') {
+                const { data: legacy } = await (supabase as any)
+                    .from('classes')
+                    .select('content')
+                    .eq('id', classId)
+                    .maybeSingle();
+                content = (legacy?.content as string | null) ?? '';
+            } else if (rpcErr) {
+                throw rpcErr;
+            } else {
+                content = contentFrom(rpcData);
+            }
+
+            if (content === null) {
+                setData({
+                    class_number: classInfo.class_number,
+                    title: classInfo.title,
+                    description: classInfo.description || '',
+                    estimated_minutes: classInfo.estimated_minutes,
+                    content_markdown: '',
+                    questions: [],
+                    locked: true,
+                });
+                return;
+            }
 
             // 3. Fetch the user's already-answered question IDs to avoid repeats.
             //    Source of truth is user_answers (every answer is recorded there).
@@ -133,8 +180,9 @@ export function useClassDetail(classId?: string) {
                 title: classInfo.title,
                 description: classInfo.description || '',
                 estimated_minutes: classInfo.estimated_minutes,
-                content_markdown: classInfo.content || '## Contenu à venir\n\nCette leçon sera disponible prochainement.',
+                content_markdown: content || '## Contenu à venir\n\nCette leçon sera disponible prochainement.',
                 questions: validQuestions,
+                locked: false,
             });
 
         } catch (err: any) {

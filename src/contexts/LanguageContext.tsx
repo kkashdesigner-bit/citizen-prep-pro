@@ -7,6 +7,8 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'courses.locked.title': "Ce cours n'est pas inclus dans votre formule",
+    'courses.locked.desc': "Passez à une formule qui l'inclut pour lire ce cours.",
     'checkout.lifetimeOwner': "Vous avez déjà l'accès à vie : tout est inclus.",
     'checkout.subscriberLifetime': "Vous avez un abonnement en cours : gérez-le depuis la facturation avant de passer à l'accès à vie.",
     'settings.billing.noCustomer': "Aucun paiement enregistré sur ce compte : rien à gérer pour l'instant.",
@@ -835,6 +837,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'courses.locked.title': "This lesson is not included in your plan",
+    'courses.locked.desc': "Switch to a plan that includes it to read this lesson.",
     'checkout.lifetimeOwner': "You already have lifetime access: everything is included.",
     'checkout.subscriberLifetime': "You have an active subscription: manage it from billing before switching to lifetime access.",
     'settings.billing.noCustomer': "No payment on this account yet: nothing to manage for now.",
@@ -1657,6 +1661,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'courses.locked.title': "هذا الدرس غير مشمول في خطتك",
+    'courses.locked.desc': "انتقل إلى خطة تشمله لقراءة هذا الدرس.",
     'checkout.lifetimeOwner': "لديك بالفعل وصول مدى الحياة: كل شيء مشمول.",
     'checkout.subscriberLifetime': "لديك اشتراك نشط: أدِره من صفحة الفوترة قبل الانتقال إلى الوصول مدى الحياة.",
     'settings.billing.noCustomer': "لا يوجد أي دفع على هذا الحساب بعد: لا شيء لإدارته حاليًا.",
@@ -2479,6 +2485,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'courses.locked.title': "Esta lección no está incluida en tu plan",
+    'courses.locked.desc': "Cambia a un plan que la incluya para leer esta lección.",
     'checkout.lifetimeOwner': "Ya tienes acceso de por vida: todo está incluido.",
     'checkout.subscriberLifetime': "Tienes una suscripción activa: gestiónala desde la facturación antes de pasar al acceso de por vida.",
     'settings.billing.noCustomer': "Todavía no hay ningún pago en esta cuenta: nada que gestionar por ahora.",
@@ -3301,6 +3309,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'courses.locked.title': "Esta lição não está incluída no seu plano",
+    'courses.locked.desc': "Mude para um plano que a inclua para ler esta lição.",
     'checkout.lifetimeOwner': "Já tem acesso vitalício: está tudo incluído.",
     'checkout.subscriberLifetime': "Tem uma subscrição ativa: gira-a a partir da faturação antes de passar ao acesso vitalício.",
     'settings.billing.noCustomer': "Ainda não há pagamentos nesta conta: nada para gerir por agora.",
@@ -4123,6 +4133,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'courses.locked.title': "您的方案不包含此课程",
+    'courses.locked.desc': "请更换为包含此课程的方案后阅读。",
     'checkout.lifetimeOwner': "您已拥有终身访问：全部内容均已包含。",
     'checkout.subscriberLifetime': "您有一个有效订阅：请先在账单页面管理订阅，再改为终身访问。",
     'settings.billing.noCustomer': "此账户尚无付款记录：目前无需管理。",
@@ -4945,6 +4957,8 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'courses.locked.title': "Bu ders planınıza dahil değil",
+    'courses.locked.desc': "Bu dersi okumak için onu içeren bir plana geçin.",
     'checkout.lifetimeOwner': "Zaten ömür boyu erişiminiz var: her şey dahil.",
     'checkout.subscriberLifetime': "Aktif bir aboneliğiniz var: ömür boyu erişime geçmeden önce faturalandırmadan yönetin.",
     'settings.billing.noCustomer': "Bu hesapta henüz ödeme yok: şimdilik yönetilecek bir şey yok.",

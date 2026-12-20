@@ -27,7 +27,7 @@ const classes = [
 ];
 const lesson = {
   class_number: 2, title: 'Classe Deux', description: '', estimated_minutes: 5,
-  content_markdown: 'LESSON BODY', questions: [],
+  content_markdown: 'LESSON BODY', questions: [], locked: false,
 };
 
 function renderAt(id: string) {
@@ -90,5 +90,13 @@ describe('ClassDetailPage access', () => {
     renderAt(C2);
     fireEvent.click(await screen.findByText('close-gate'));
     expect(await screen.findByText('PARCOURS PAGE')).toBeInTheDocument();
+  });
+
+  it('server says locked (get_class_content NULL) → gate only, even when the client allowed it', async () => {
+    mockTier = 'premium';
+    useClassDetailMock.mockImplementation((id: any) =>
+      id ? { data: { ...lesson, content_markdown: '', questions: [], locked: true }, loading: false, error: null } : { data: null, loading: true, error: null });
+    renderAt(C2);
+    expect(await screen.findByTestId('gate')).toBeInTheDocument();
   });
 });
