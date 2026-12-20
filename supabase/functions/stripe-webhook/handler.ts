@@ -330,21 +330,35 @@ async function applySubscriptionMetadata(s: SubscriptionDetail, ctx: Ctx): Promi
   return s.cancel_at;
 }
 
+/** Durable "this subscription ends with its current period" flag; stripe-portal's sync_exam_date never moves such a subscription. */
+export const ENDS_WITH_PERIOD = 'gocivique_ends_with_period';
+
 /**
- * Ends the subscription at its current period end. Already ending by then → no call.
+ * Ends the subscription at its current period end. Already ending by then → no call
+ * (except to add the ENDS_WITH_PERIOD flag when an in-period cancel_at lacks it).
  * A cancel_at after the period end (an exam date) is moved to the period end
  * instead of combining cancel_at with cancel_at_period_end.
+ * Every update here also sets metadata ENDS_WITH_PERIOD '1'.
  */
 async function cancelAtPeriodEnd(s: SubscriptionDetail, ctx: Ctx): Promise<void> {
   if (s.cancel_at_period_end) return;
+  const flag = { [ENDS_WITH_PERIOD]: '1' };
   if (s.cancel_at !== null) {
-    if (s.current_period_end === null || s.cancel_at <= s.current_period_end) return;
-    await ctx.deps.stripe.updateSubscription(s.id, { cancel_at: s.current_period_end, proration_behavior: 'none' });
+    if (s.current_period_end === null || s.cancel_at <= s.current_period_end) {
+      if (s.metadata?.[ENDS_WITH_PERIOD] !== '1') {
+        await ctx.deps.stripe.updateSubscription(s.id, { metadata: flag });
+        s.metadata = { ...s.metadata, ...flag };
+      }
+      return;
+    }
+    await ctx.deps.stripe.updateSubscription(s.id, { cancel_at: s.current_period_end, proration_behavior: 'none', metadata: flag });
     s.cancel_at = s.current_period_end;
+    s.metadata = { ...s.metadata, ...flag };
     return;
   }
-  await ctx.deps.stripe.updateSubscription(s.id, { cancel_at_period_end: true });
+  await ctx.deps.stripe.updateSubscription(s.id, { cancel_at_period_end: true, metadata: flag });
   s.cancel_at_period_end = true;
+  s.metadata = { ...s.metadata, ...flag };
 }
 
 async function cancelOpenSubscriptionsNow(customerId: string | null, ctx: Ctx): Promise<void> {

@@ -242,9 +242,9 @@ Deno.test('pass with cancel_monthly_at_period_end=1 → cancel_at_period_end on 
   is((await handleStripeEvent(evt('evt_4', 'checkout.session.completed',
     clover.paySession('cs_4', { level: 'essentiel', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
   eq(w.subUpdates, [
-    { id: 'sub_a', params: { cancel_at_period_end: true } },
-    { id: 'sub_t', params: { cancel_at_period_end: true } },
-    { id: 'sub_p', params: { cancel_at_period_end: true } },
+    { id: 'sub_a', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } },
+    { id: 'sub_t', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } },
+    { id: 'sub_p', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } },
   ]);
   eq(w.canceled, []);
   is(w.grants.length, 1);
@@ -265,7 +265,11 @@ Deno.test('a sub that already ends at an exam date after its period end is cut b
   });
   is((await handleStripeEvent(evt('evt_5b', 'checkout.session.completed',
     clover.paySession('cs_5b', { level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
-  eq(w.subUpdates, [{ id: 'sub_a', params: { cancel_at: unix('2027-01-20T10:00:00Z'), proration_behavior: 'none' } }]);
+  eq(w.subUpdates, [
+    { id: 'sub_a', params: { cancel_at: unix('2027-01-20T10:00:00Z'), proration_behavior: 'none', metadata: { gocivique_ends_with_period: '1' } } },
+    // An in-period exam cancel_at stays, but gets the durable flag so stripe-portal never moves it.
+    { id: 'sub_b', params: { metadata: { gocivique_ends_with_period: '1' } } },
+  ]);
 });
 
 Deno.test('a pass bought before legacy_sync does not stack after the legacy-sub backfill; sync leaves no gap', async () => {
@@ -444,7 +448,7 @@ Deno.test('cancel_monthly_at_period_end in subscription metadata applied on chec
   const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { cancel_monthly_at_period_end: '1' } })] } });
   is((await handleStripeEvent(evt('evt_24', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('evt_25', 'checkout.session.completed', clover.subSession('cs_25', 'sub_1')), deps(w))).status, 200);
-  eq(w.subUpdates, [{ id: 'sub_1', params: { cancel_at_period_end: true } }]);
+  eq(w.subUpdates, [{ id: 'sub_1', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } }]);
 });
 
 Deno.test('a gocivique_cancel_at already in the past is not sent to Stripe; alert, event acknowledged', async () => {
