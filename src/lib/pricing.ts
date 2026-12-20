@@ -1,13 +1,3 @@
-/**
- * @deprecated pre-v2 display prices, still read by settings/PlanCard until the
- * Settings rework. Every sales surface uses PRICES below.
- */
-export const PRICE = {
-  standard: '6,99',
-  premium: '10,99',
-  lifetime: '30',
-} as const;
-
 /** Free trial on monthly subscriptions only, once per customer. */
 export const TRIAL_DAYS = 3;
 
@@ -31,13 +21,25 @@ export const PRICES: {
   complet: { monthly: 1199, pass_3m: 2999, pass_exam: 4499, extension: 999, lifetime: 6999 },
 };
 
-const LOCALE_BY_LANG: Record<string, string> = {
+export const LOCALE_BY_LANG: Record<string, string> = {
   fr: 'fr-FR', en: 'en-GB', ar: 'ar', es: 'es-ES', pt: 'pt-PT', zh: 'zh-CN', tr: 'tr-TR',
 };
 
+/** Intl locale for a UI language (French by default). */
+export function localeFor(lang: string): string {
+  return LOCALE_BY_LANG[lang] ?? 'fr-FR';
+}
+
+/** Long date for a UI language, e.g. (2027-03-15, 'fr') → '15 mars 2027'. */
+export function formatLongDate(date: Date, lang: string): string {
+  return new Intl.DateTimeFormat(localeFor(lang), { day: 'numeric', month: 'long', year: 'numeric' })
+    .format(date)
+    .replace(/[\u200E\u200F\u061C]/g, '');
+}
+
 /** Format cents as euros for a UI language, e.g. (2999, 'fr') → '29,99 €'. */
 export function formatEur(cents: number, lang: string): string {
-  const locale = LOCALE_BY_LANG[lang] ?? 'fr-FR';
+  const locale = localeFor(lang);
   return new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
     .format(cents / 100)
     .replace(/[\u202F\u00A0]/g, ' ')

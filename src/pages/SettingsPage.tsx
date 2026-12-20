@@ -21,15 +21,24 @@ import {
     User, Shield, CreditCard, Loader2, Save, Crown, Sparkles, Eye, EyeOff,
     ExternalLink, XCircle, Check, ChevronRight, Clock
 } from 'lucide-react';
-import SubscriptionGate from '@/components/SubscriptionGate';
 import PlanCard from '@/components/settings/PlanCard';
-import { changePlan, openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd, type PlanTier } from '@/lib/billing';
+import { useAccessKind } from '@/hooks/useAccessKind';
+import PricingGrid from '@/components/pricing/PricingGrid';
+import { usePlanCheckout } from '@/hooks/usePlanCheckout';
+import { changePlan, openPortal, cancelSubscription, formatPeriodEnd, type PlanTier } from '@/lib/billing';
+import { levelLabel } from '@/lib/subscriptionTiers';
+import { PRICES, formatEur, type Level } from '@/lib/pricing';
+
+/** change_plan (stripe-portal) still speaks in legacy tier names. */
+const TIER_OF_LEVEL: Record<Level, PlanTier> = { essentiel: 'standard', complet: 'premium' };
+const LEVEL_OF_TIER: Record<PlanTier, Level> = { standard: 'essentiel', premium: 'complet' };
 
 export default function SettingsPage() {
     const navigate = useNavigate();
     const { user, displayName, avatarUrl } = useAuth();
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
-    const { tier, isPremium, isLifetime, isStandardOrAbove, loading: subLoading, refresh: refreshTier } = useSubscription();
+    const { level, isPremium, loading: subLoading, refresh: refreshTier } = useSubscription();
+    const { busyOffer, choose } = usePlanCheckout();
     const { t, language } = useLanguage();
     const [searchParams] = useSearchParams();
     const initialTab = searchParams.get('tab') === 'billing' ? 'billing' : 'profile';
@@ -64,9 +73,6 @@ export default function SettingsPage() {
     const [savingPw, setSavingPw] = useState(false);
     const isGoogleUser = user?.app_metadata?.provider === 'google';
 
-    /* ── Subscription gate state ── */
-    const [showSubGate, setShowSubGate] = useState(false);
-
     /* ── Billing state ── */
     const [billingLoading, setBillingLoading] = useState(false);
     const [showCancelDialog, setShowCancelDialog] = useState(false);
@@ -77,28 +83,27 @@ export default function SettingsPage() {
     const [noCustomer, setNoCustomer] = useState(false);
     const [changeTarget, setChangeTarget] = useState<PlanTier | null>(null);
     const [changing, setChanging] = useState(false);
+    /* ── Monthly vs pass (one shared rule) + stripe-portal billing details for a subscriber ── */
+    const { kind, billing } = useAccessKind({ billing: true });
 
-    /* ── Subscription status on mount (stripe-portal 'status') ── */
+    // The cancel flag comes from billing only (a cancel in this session updates
+    // it locally and must survive a language change); dates re-format per language.
     useEffect(() => {
-        // Lifetime is a one-time purchase: no subscription to look up.
-        if (!isStandardOrAbove || isLifetime) return;
-        let cancelled = false;
-        getBillingStatus().then((st) => {
-            if (cancelled || !st) return;
-            setCancelPending(st.cancel_at_period_end);
-            setPeriodEnd(formatPeriodEnd(st.current_period_end, language));
-            setTrialEnd(st.status === 'trialing' ? formatPeriodEnd(st.trial_end, language) : null);
-        });
-        return () => { cancelled = true; };
-    }, [isStandardOrAbove, isLifetime, language]);
+        if (billing) setCancelPending(billing.cancel_at_period_end);
+    }, [billing]);
+    useEffect(() => {
+        if (!billing) return;
+        setPeriodEnd(formatPeriodEnd(billing.current_period_end, language));
+        setTrialEnd(billing.status === 'trialing' ? formatPeriodEnd(billing.trial_end, language) : null);
+    }, [billing, language]);
 
-    /* ── ?change=standard|premium (from a paywall) opens the change-plan confirmation ── */
+    /* ── ?change=standard|premium (from a paywall) opens the change-plan confirmation (monthly only) ── */
     useEffect(() => {
         const wanted = searchParams.get('change');
-        if ((wanted === 'standard' || wanted === 'premium') && (tier === 'standard' || tier === 'premium') && wanted !== tier) {
+        if ((wanted === 'standard' || wanted === 'premium') && kind === 'monthly' && LEVEL_OF_TIER[wanted] !== level) {
             setChangeTarget(wanted);
         }
-    }, [searchParams, tier]);
+    }, [searchParams, kind, level]);
 
     /* ═══════ Handlers ═══════ */
 
@@ -188,7 +193,7 @@ export default function SettingsPage() {
         setChanging(true);
         const res = await changePlan(changeTarget);
         if (res.ok) {
-            toast.success(t('settings.change.success').replace('{plan}', t(`tier.name.${changeTarget}`)));
+            toast.success(t('settings.change.success').replace('{plan}', levelLabel(t, LEVEL_OF_TIER[changeTarget])));
             setChangeTarget(null);
             // The webhook writes the new tier: re-read it a few times.
             for (let i = 0; i < 5; i++) {
@@ -202,8 +207,8 @@ export default function SettingsPage() {
     };
 
     const handleCancelSubscription = async () => {
-        // Lifetime is a one-time purchase: there is nothing to cancel.
-        if (isLifetime || !isStandardOrAbove) return;
+        // Only monthly subscriptions can be cancelled (never a pass or lifetime).
+        if (kind !== 'monthly') return;
         setCancelling(true);
         const res = await cancelSubscription();
         if ('cancel_at_period_end' in res) {
@@ -413,18 +418,26 @@ export default function SettingsPage() {
                                     <h2 className="text-lg font-bold text-[var(--dash-text)] mb-5">{t('settings.plan.title')}</h2>
 
                                     <PlanCard
-                                        tier={tier}
+                                        level={level}
+                                        kind={kind}
+                                        examDate={profile?.exam_date ?? null}
                                         cancelPending={cancelPending}
                                         periodEnd={periodEnd}
                                         billingLoading={billingLoading}
                                         onManage={handleManageBilling}
                                         onCancel={() => setShowCancelDialog(true)}
-                                        onUpgrade={() => setShowSubGate(true)}
-                                        onChangePlan={(target) => setChangeTarget(target)}
+                                        onChangePlan={(target) => setChangeTarget(TIER_OF_LEVEL[target])}
+                                        onCheckout={choose}
+                                        busyOffer={busyOffer}
                                         noCustomer={noCustomer}
                                         trialEnd={trialEnd}
                                     />
                                 </div>
+
+                                {/* Free: the offers, right here */}
+                                {kind === 'free' && !subLoading && (
+                                    <PricingGrid onSelect={choose} busyOffer={busyOffer} />
+                                )}
                             </TabsContent>
                         </Tabs>
 
@@ -432,18 +445,20 @@ export default function SettingsPage() {
                 </div>
             </main>
 
-            {/* Subscription upgrade gate */}
-            <SubscriptionGate open={showSubGate} onOpenChange={setShowSubGate} requiredTier="standard" />
-
             {/* Change Plan Confirmation Dialog */}
             <AlertDialog open={!!changeTarget} onOpenChange={(open) => { if (!open && !changing) setChangeTarget(null); }}>
                 <AlertDialogContent className="bg-[var(--dash-card)] border-[var(--dash-card-border)] rounded-2xl max-w-md">
                     <AlertDialogHeader>
                         <AlertDialogTitle className="text-[var(--dash-text)] text-lg">
-                            {changeTarget ? t('settings.change.title').replace('{plan}', t(`tier.name.${changeTarget}`)) : ''}
+                            {changeTarget ? t('settings.change.title').replace('{plan}', levelLabel(t, LEVEL_OF_TIER[changeTarget])) : ''}
                         </AlertDialogTitle>
-                        <AlertDialogDescription className="text-[var(--dash-text-muted)] text-sm">
-                            {t('settings.change.prorata')}
+                        <AlertDialogDescription className="text-[var(--dash-text-muted)] text-sm space-y-2">
+                            {changeTarget && (
+                                <span className="block font-semibold text-[var(--dash-text)]">
+                                    {t('settings.change.newPrice').replace('{price}', formatEur(PRICES[LEVEL_OF_TIER[changeTarget]].monthly, language))}
+                                </span>
+                            )}
+                            <span className="block">{t('settings.change.prorata')}</span>
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="gap-2">

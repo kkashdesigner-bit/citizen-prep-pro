@@ -955,6 +955,7 @@ export type Database = {
         Returns: {
           access_until: string | null
           level: string
+          source: string | null
         }[]
       }
       has_paid_access: { Args: never; Returns: boolean }

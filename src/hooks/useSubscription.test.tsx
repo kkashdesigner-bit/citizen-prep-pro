@@ -177,6 +177,32 @@ describe('useSubscription', () => {
     expect(result.current.level).toBe('free');
   });
 
+  it.each(['subscription', 'pass', 'lifetime'] as const)('exposes get_my_access source %s as accessSource', async (source) => {
+    rpcResponses = [{ data: [{ level: 'complet', access_until: source === 'lifetime' ? null : FUTURE, source }], error: null }];
+    const { result } = renderHook(() => useSubscription());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.accessSource).toBe(source);
+  });
+
+  it('accessSource is undefined when the RPC has no source column yet, null when free', async () => {
+    rpcResponses = [access('essentiel', FUTURE)];
+    const { result } = renderHook(() => useSubscription());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.accessSource).toBeUndefined();
+    rpcResponses = [{ data: [{ level: 'free', access_until: null, source: null }], error: null }];
+    await act(async () => { await result.current.refresh(); });
+    await waitFor(() => expect(result.current.level).toBe('free'));
+    expect(result.current.accessSource).toBeNull();
+  });
+
+  it('PGRST202 fallback has no accessSource', async () => {
+    rpcResponses = [{ data: null, error: { code: 'PGRST202', message: 'missing' } }];
+    profileResponses = [{ data: { subscription_tier: 'premium' }, error: null }];
+    const { result } = renderHook(() => useSubscription());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.accessSource).toBeUndefined();
+  });
+
   it('refresh() re-reads the access (after a plan change)', async () => {
     rpcResponses = [access('essentiel', FUTURE)];
     const { result } = renderHook(() => useSubscription());

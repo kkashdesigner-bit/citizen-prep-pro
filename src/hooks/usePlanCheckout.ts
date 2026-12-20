@@ -2,9 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useCheckout, type CheckoutOutcome } from '@/hooks/useCheckout';
-import { setPendingCheckout } from '@/lib/checkout';
-import type { PlanSelection } from '@/components/pricing/PricingGrid';
-import type { Offer } from '@/lib/pricing';
+import { setPendingCheckout, type CheckoutOffer, type CheckoutSelection } from '@/lib/checkout';
 
 /**
  * What every pricing surface does when a plan is chosen: a logged-out visitor
@@ -16,7 +14,7 @@ export function usePlanCheckout(onEnd?: (outcome: CheckoutOutcome | 'auth') => v
   const navigate = useNavigate();
   const { user } = useAuth();
   const checkout = useCheckout();
-  const [busyOffer, setBusyOffer] = useState<Offer | null>(null);
+  const [busyOffer, setBusyOffer] = useState<CheckoutOffer | null>(null);
 
   // Coming back from Stripe with the browser's Back button can restore this
   // page from the back/forward cache with the spinner still on.
@@ -26,7 +24,7 @@ export function usePlanCheckout(onEnd?: (outcome: CheckoutOutcome | 'auth') => v
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
-  const choose = useCallback(async (selection: PlanSelection) => {
+  const choose = useCallback(async (selection: CheckoutSelection) => {
     if (!user) {
       setPendingCheckout(selection);
       onEnd?.('auth');

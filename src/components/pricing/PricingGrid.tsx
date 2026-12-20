@@ -11,6 +11,7 @@ import { PRICES, formatEur, perMonthCents, type Level, type Offer } from '@/lib/
 import { levelLabel } from '@/lib/subscriptionTiers';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
+import type { CheckoutOffer } from '@/lib/checkout';
 
 export type PlanSelection = { level: Level; offer: Offer };
 
@@ -18,7 +19,7 @@ type CardOffer = 'monthly' | 'pass_3m' | 'pass_exam';
 const CARD_OFFERS: CardOffer[] = ['monthly', 'pass_3m', 'pass_exam'];
 
 /** What each level includes (i18n keys of features that exist today). */
-const LEVEL_FEATURES: Record<Level, string[]> = {
+export const LEVEL_FEATURES: Record<Level, string[]> = {
   complet: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.catTraining', 'pricing.feat.translation'],
   essentiel: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.training', 'pricing.feat.progress'],
 };
@@ -30,7 +31,7 @@ interface PricingGridProps {
   /** Level the blocked feature needs: 'complet' hides the Essentiel switch. */
   requiredLevel?: Level;
   /** Offer currently being processed: its button spins, all are disabled. */
-  busyOffer?: Offer | null;
+  busyOffer?: CheckoutOffer | null;
   /** 'stack' keeps the cards in one column (narrow containers). */
   layout?: 'row' | 'stack';
   className?: string;

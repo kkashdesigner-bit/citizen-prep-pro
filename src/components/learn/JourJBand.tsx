@@ -3,6 +3,8 @@ import { motion } from 'framer-motion';
 import { CalendarDays } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
+import AccessChip from '@/components/AccessChip';
+import { useAccessKind } from '@/hooks/useAccessKind';
 
 interface JourJBandProps {
   /** ISO date (yyyy-mm-dd) from user_profile.exam_date, or null if not set */
@@ -23,6 +25,7 @@ const CIRC = 2 * Math.PI * R;
  */
 export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBandProps) {
   const { t, language } = useLanguage();
+  const { kind: accessKind } = useAccessKind();
   const [dateInput, setDateInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [displayed, setDisplayed] = useState(0);
@@ -149,6 +152,10 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
               </Button>
             </div>
           )}
+          {/* How long the paid access lasts, and whether it covers the exam */}
+          <div className="mt-2 empty:hidden">
+            <AccessChip kind={accessKind} examDate={examDate} />
+          </div>
         </div>
       </div>
     </div>

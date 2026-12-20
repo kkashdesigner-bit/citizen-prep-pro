@@ -13,29 +13,46 @@ export type AccessLevel = 'free' | 'essentiel' | 'complet';
 /** Retry policy for reading the access (exported for tests). */
 export const SUBSCRIPTION_RETRY = { attempts: 3, delayMs: 800 };
 
-type Access = { level: AccessLevel; accessUntil: Date | null; lifetime: boolean };
+/**
+ * Where a paid access comes from (get_my_access `source`): a Stripe monthly
+ * subscription, a one-time pass, or a lifetime purchase. null when free;
+ * undefined when unknown (RPC not upgraded yet, or the legacy fallback).
+ */
+export type AccessSource = 'subscription' | 'pass' | 'lifetime' | null | undefined;
 
-const FREE_ACCESS: Access = { level: 'free', accessUntil: null, lifetime: false };
+const SOURCES = new Set(['subscription', 'pass', 'lifetime']);
+
+type Access = { level: AccessLevel; accessUntil: Date | null; lifetime: boolean; source: AccessSource };
+
+const FREE_ACCESS: Access = { level: 'free', accessUntil: null, lifetime: false, source: undefined };
+
+function sourceFromRow(row: unknown): AccessSource {
+  if (!row || typeof row !== 'object' || !('source' in row)) return undefined;
+  const s = (row as { source?: unknown }).source;
+  if (s === null) return null;
+  return typeof s === 'string' && SOURCES.has(s) ? (s as AccessSource) : undefined;
+}
 
 /** One row of get_my_access → Access. No row / unknown level → free. */
 function accessFromRpc(rows: unknown): Access {
   const row = Array.isArray(rows) ? rows[0] : rows;
   const level = (row as { level?: string } | null | undefined)?.level;
-  if (level !== 'essentiel' && level !== 'complet') return FREE_ACCESS;
+  if (level !== 'essentiel' && level !== 'complet') return { ...FREE_ACCESS, source: sourceFromRow(row) };
   const until = (row as { access_until?: string | null }).access_until ?? null;
   return {
     level,
     accessUntil: until ? new Date(until) : null,
     lifetime: level === 'complet' && until === null,
+    source: sourceFromRow(row),
   };
 }
 
 /** Legacy profiles.subscription_tier → Access (used only while the RPC is missing). */
 function accessFromTier(tier: SubscriptionTier): Access {
   switch (tier) {
-    case 'lifetime': return { level: 'complet', accessUntil: null, lifetime: true };
-    case 'premium': return { level: 'complet', accessUntil: null, lifetime: false };
-    case 'standard': return { level: 'essentiel', accessUntil: null, lifetime: false };
+    case 'lifetime': return { level: 'complet', accessUntil: null, lifetime: true, source: undefined };
+    case 'premium': return { level: 'complet', accessUntil: null, lifetime: false, source: undefined };
+    case 'standard': return { level: 'essentiel', accessUntil: null, lifetime: false, source: undefined };
     default: return FREE_ACCESS;
   }
 }
@@ -140,6 +157,8 @@ export function useSubscription() {
     level,
     accessUntil,
     isLifetime,
+    /** get_my_access `source`; undefined until the RPC returns it. */
+    accessSource: access.source,
     isEssentielOrAbove,
     isComplet,
     isQuestionsLimitReached,

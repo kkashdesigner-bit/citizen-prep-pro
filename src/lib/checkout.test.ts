@@ -24,6 +24,7 @@ vi.mock('@/integrations/supabase/client', () => {
 
 import {
   setPendingCheckout, getPendingCheckout, startCheckout, PENDING_CHECKOUT_KEY, PENDING_CHECKOUT_TTL_MS,
+  PENDING_SUBSCRIPTION_KEY, readPendingPurchase, fetchAccess,
 } from './checkout';
 
 describe('pending checkout', () => {
@@ -145,8 +146,55 @@ describe('startCheckout', () => {
     expect(trackMock).not.toHaveBeenCalled();
   });
 
+  it('stores the purchase marker as JSON {level, offer, before} with the current access end', async () => {
+    access = { level: 'essentiel', access_until: '2027-03-01T00:00:00Z' };
+    await startCheckout({ level: 'essentiel', offer: 'extension' }, { id: 'u1' });
+    expect(JSON.parse(localStorage.getItem(PENDING_SUBSCRIPTION_KEY)!)).toEqual({
+      level: 'essentiel', offer: 'extension', before: '2027-03-01T00:00:00Z',
+    });
+  });
+
+  it('marker for a free account has before = null', async () => {
+    await startCheckout({ level: 'complet', offer: 'pass_3m' }, { id: 'u1' });
+    expect(JSON.parse(localStorage.getItem(PENDING_SUBSCRIPTION_KEY)!)).toEqual({ level: 'complet', offer: 'pass_3m', before: null });
+  });
+
+  it('fetchAccess returns level, end date and lifetime', async () => {
+    access = { level: 'complet', access_until: '2027-03-01T00:00:00Z' };
+    expect(await fetchAccess('u1')).toEqual({ level: 'complet', accessUntil: '2027-03-01T00:00:00Z', lifetime: false });
+    access = { level: 'complet', access_until: null };
+    expect(await fetchAccess('u1')).toEqual({ level: 'complet', accessUntil: null, lifetime: true });
+  });
+
   it('other server errors throw', async () => {
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500, json: async () => ({ error: 'x' }) }) as any);
     await expect(startCheckout({ level: 'complet', offer: 'monthly' }, { id: 'u1' })).rejects.toThrow();
+  });
+});
+
+describe('readPendingPurchase', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('none → null', () => { expect(readPendingPurchase()).toBeNull(); });
+
+  it('JSON form', () => {
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, JSON.stringify({ level: 'complet', offer: 'upgrade_pass', before: '2027-03-01T00:00:00Z' }));
+    expect(readPendingPurchase()).toEqual({ level: 'complet', offer: 'upgrade_pass', before: '2027-03-01T00:00:00Z' });
+  });
+
+  it('older "level:offer" and bare forms (before unknown)', () => {
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'essentiel:pass_exam');
+    expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: 'pass_exam', before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'lifetime');
+    expect(readPendingPurchase()).toEqual({ level: 'complet', offer: 'lifetime', before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'premium');
+    expect(readPendingPurchase()).toEqual({ level: 'complet', offer: null, before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'standard');
+    expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: null, before: undefined });
+  });
+
+  it('garbage is still a marker, with nothing known', () => {
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, '{bad');
+    expect(readPendingPurchase()).toEqual({ level: null, offer: null, before: undefined });
   });
 });

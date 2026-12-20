@@ -1,64 +1,135 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
-vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k, language: 'fr' }) }));
+const DICT: Record<string, string> = {
+  'plan.free': 'Gratuit',
+  'plan.essentiel': 'Essentiel',
+  'plan.complet': 'Complet',
+  'plan.lifetime': 'Accès à vie',
+  'settings.plan.perMonth': '{price}/mois',
+  'settings.plan.changeTo': 'Passer à {plan} – {price}/mois',
+  'settings.plan.buyLifetime': 'Accès à vie – {price}',
+  'settings.plan.price.oneTime': '{price} · paiement unique',
+  'settings.plan.renewsOn': 'Renouvellement le {date}',
+};
 
-import PlanCard from './PlanCard';
+vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => DICT[k] ?? k, language: 'fr' }) }));
+let chipProps: any = null;
+vi.mock('@/components/AccessChip', () => ({ default: (p: any) => { chipProps = p; return <div data-testid="access-chip">{p.examDate ?? ''}</div>; } }));
 
-const handlers = { onManage: vi.fn(), onCancel: vi.fn(), onUpgrade: vi.fn(), onChangePlan: vi.fn() };
+import PlanCard, { type PlanCardProps } from './PlanCard';
+
+const handlers = { onManage: vi.fn(), onCancel: vi.fn(), onChangePlan: vi.fn(), onCheckout: vi.fn() };
+const base: Omit<PlanCardProps, 'level' | 'kind'> = { cancelPending: false, periodEnd: null, billingLoading: false, ...handlers };
 
 describe('PlanCard', () => {
-  it('lifetime: its own plan, no subscription actions', () => {
-    render(<PlanCard tier="lifetime" cancelPending={false} periodEnd={null} billingLoading={false} {...handlers} />);
-    expect(screen.getByText('tier.name.lifetime')).toBeInTheDocument();
-    expect(screen.queryByText('tier.name.free')).toBeNull();
+  beforeEach(() => { chipProps = null; Object.values(handlers).forEach((h) => h.mockClear()); });
+
+  it('lifetime: "Accès à vie", no subscription actions, nothing to buy', () => {
+    const { container } = render(<PlanCard {...base} level="complet" kind="lifetime" />);
+    expect(screen.getAllByText('Accès à vie').length).toBeGreaterThan(0);
+    expect(screen.getByText('69,99 € · paiement unique')).toBeInTheDocument();
     expect(screen.queryByText('settings.plan.cancel')).toBeNull();
     expect(screen.queryByText('settings.plan.manageBilling')).toBeNull();
+    expect(screen.queryByText(/Accès à vie – /)).toBeNull();
     expect(screen.getByText('settings.plan.lifetimeNote')).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/Standard|Premium|30 €|6,99|10,99/);
   });
 
-  it.each(['standard', 'premium'] as const)('%s: manage + cancel', (tier) => {
-    render(<PlanCard tier={tier} cancelPending={false} periodEnd={null} billingLoading={false} {...handlers} />);
-    expect(screen.getByText(`tier.name.${tier}`)).toBeInTheDocument();
+  it.each([
+    ['essentiel', 'Essentiel', '7,99 €/mois'],
+    ['complet', 'Complet', '11,99 €/mois'],
+  ] as const)('monthly %s: level, price, manage + cancel', (level, label, price) => {
+    render(<PlanCard {...base} level={level} kind="monthly" periodEnd="1 février 2027" />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(price)).toBeInTheDocument();
+    expect(screen.getByText('Renouvellement le 1 février 2027')).toBeInTheDocument();
     expect(screen.getByText('settings.plan.manageBilling')).toBeInTheDocument();
     expect(screen.getByText('settings.plan.cancel')).toBeInTheDocument();
   });
 
-  it('standard with cancellation pending: manage only', () => {
-    render(<PlanCard tier="standard" cancelPending periodEnd="1 janvier 2027" billingLoading={false} {...handlers} />);
+  it('monthly Essentiel: change to Complet goes through change_plan', () => {
+    render(<PlanCard {...base} level="essentiel" kind="monthly" />);
+    fireEvent.click(screen.getByText('Passer à Complet – 11,99 €/mois'));
+    expect(handlers.onChangePlan).toHaveBeenCalledWith('complet');
+    expect(handlers.onCheckout).not.toHaveBeenCalled();
+  });
+
+  it('monthly Complet: offers the change to Essentiel', () => {
+    render(<PlanCard {...base} level="complet" kind="monthly" />);
+    fireEvent.click(screen.getByText('Passer à Essentiel – 7,99 €/mois'));
+    expect(handlers.onChangePlan).toHaveBeenCalledWith('essentiel');
+  });
+
+  it('monthly: lifetime offered through checkout, with the "monthly plan stops" line', () => {
+    render(<PlanCard {...base} level="complet" kind="monthly" />);
+    expect(screen.getByText('settings.plan.lifetimeStopsMonthly')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Accès à vie – 69,99 €'));
+    expect(handlers.onCheckout).toHaveBeenCalledWith({ level: 'complet', offer: 'lifetime' });
+  });
+
+  it('pass: lifetime button without the "monthly plan stops" line', () => {
+    render(<PlanCard {...base} level="complet" kind="pass" />);
+    expect(screen.getByText('Accès à vie – 69,99 €')).toBeInTheDocument();
+    expect(screen.queryByText('settings.plan.lifetimeStopsMonthly')).toBeNull();
+  });
+
+  it('pass: the access chip shares the card checkout (kind, handler, busy state)', () => {
+    render(<PlanCard {...base} level="essentiel" kind="pass" busyOffer="upgrade_pass" />);
+    expect(chipProps.kind).toBe('pass');
+    expect(chipProps.busyOffer).toBe('upgrade_pass');
+    chipProps.onExtend({ level: 'essentiel', offer: 'extension' });
+    expect(handlers.onCheckout).toHaveBeenCalledWith({ level: 'essentiel', offer: 'extension' });
+  });
+
+  it('monthly with cancellation pending: manage only, "active until"', () => {
+    render(<PlanCard {...base} level="essentiel" kind="monthly" cancelPending periodEnd="1 janvier 2027" />);
     expect(screen.queryByText('settings.plan.cancel')).toBeNull();
+    expect(screen.queryByText(/Passer à Complet/)).toBeNull();
     expect(screen.getByText('settings.plan.manageBilling')).toBeInTheDocument();
-  });
-
-  it('free: upgrade only', () => {
-    render(<PlanCard tier="free" cancelPending={false} periodEnd={null} billingLoading={false} {...handlers} />);
-    expect(screen.getByText('tier.name.free')).toBeInTheDocument();
-    expect(screen.getByText('settings.plan.upgrade')).toBeInTheDocument();
-    expect(screen.queryByText('settings.plan.cancel')).toBeNull();
-  });
-
-  it('standard: offers a change to Premium (and premium to Standard)', () => {
-    const { unmount } = render(<PlanCard tier="standard" cancelPending={false} periodEnd={null} billingLoading={false} {...handlers} />);
-    fireEvent.click(screen.getByText('settings.plan.changeTo.premium'));
-    expect(handlers.onChangePlan).toHaveBeenCalledWith('premium');
-    unmount();
-    render(<PlanCard tier="premium" cancelPending={false} periodEnd={null} billingLoading={false} {...handlers} />);
-    expect(screen.getByText('settings.plan.changeTo.standard')).toBeInTheDocument();
+    expect(screen.getByText('settings.plan.status.activeUntil')).toBeInTheDocument();
   });
 
   it('no Stripe customer: "manage billing" is hidden', () => {
-    render(<PlanCard tier="standard" cancelPending={false} periodEnd={null} billingLoading={false} noCustomer {...handlers} />);
+    render(<PlanCard {...base} level="essentiel" kind="monthly" noCustomer />);
     expect(screen.queryByText('settings.plan.manageBilling')).toBeNull();
   });
 
-  it('cancelled: shows "active until <date>"', () => {
-    render(<PlanCard tier="premium" cancelPending periodEnd="1 janvier 2027" billingLoading={false} {...handlers} />);
-    expect(screen.getByText('settings.plan.status.activeUntil')).toBeInTheDocument();
-    expect(screen.queryByText('settings.plan.changeTo.standard')).toBeNull();
+  it('trial: shows the trial end date', () => {
+    render(<PlanCard {...base} level="essentiel" kind="monthly" trialEnd="23 décembre 2026" />);
+    expect(screen.getByText('settings.plan.trialUntil')).toBeInTheDocument();
   });
 
-  it('trial: shows the trial end date', () => {
-    render(<PlanCard tier="standard" cancelPending={false} periodEnd={null} trialEnd="23 décembre 2026" billingLoading={false} {...handlers} />);
-    expect(screen.getByText('settings.plan.trialUntil')).toBeInTheDocument();
+  it('pass on Essentiel: access chip, upgrade to Complet + lifetime via checkout, never cancel', () => {
+    render(<PlanCard {...base} level="essentiel" kind="pass" examDate="2027-05-01" />);
+    expect(screen.getByText('Essentiel')).toBeInTheDocument();
+    expect(screen.getByTestId('access-chip')).toHaveTextContent('2027-05-01');
+    fireEvent.click(screen.getByText('settings.plan.upgradePass'));
+    expect(handlers.onCheckout).toHaveBeenCalledWith({ level: 'complet', offer: 'upgrade_pass' });
+    fireEvent.click(screen.getByText('Accès à vie – 69,99 €'));
+    expect(handlers.onCheckout).toHaveBeenCalledWith({ level: 'complet', offer: 'lifetime' });
+    expect(screen.queryByText('settings.plan.cancel')).toBeNull();
+    expect(screen.queryByText('settings.plan.manageBilling')).toBeNull();
+    expect(screen.queryByText(/Passer à Complet –/)).toBeNull();
+  });
+
+  it('pass on Complet: no upgrade_pass, lifetime still offered', () => {
+    render(<PlanCard {...base} level="complet" kind="pass" />);
+    expect(screen.queryByText('settings.plan.upgradePass')).toBeNull();
+    expect(screen.getByText('Accès à vie – 69,99 €')).toBeInTheDocument();
+    expect(screen.queryByText('settings.plan.cancel')).toBeNull();
+  });
+
+  it('free: "Gratuit", no subscription actions', () => {
+    render(<PlanCard {...base} level="free" kind="free" />);
+    expect(screen.getAllByText('Gratuit').length).toBeGreaterThan(0);
+    expect(screen.queryByText('settings.plan.cancel')).toBeNull();
+    expect(screen.queryByText('settings.plan.manageBilling')).toBeNull();
+  });
+
+  it('unknown (billing status loading): level only, no actions', () => {
+    render(<PlanCard {...base} level="complet" kind="unknown" />);
+    expect(screen.getByText('Complet')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 });

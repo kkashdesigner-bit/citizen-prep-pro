@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
@@ -7,67 +7,153 @@ import Logo from '@/components/Logo';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { PENDING_SUBSCRIPTION_KEY } from '@/lib/checkout';
+import { PENDING_SUBSCRIPTION_KEY, readPendingPurchase, type PendingPurchase } from '@/lib/checkout';
+import { useSubscription, type AccessLevel } from '@/hooks/useSubscription';
+import { levelLabel, resolveTier } from '@/lib/subscriptionTiers';
+import { track } from '@/lib/analytics';
 
-/** How long we wait for the Stripe webhook to mark the account as paid. */
-export const CONFIRM_POLL = { intervalMs: 2000, attempts: 6 };
-
-const PAID = new Set(['standard', 'premium', 'lifetime', 'tier_1', 'tier_2']);
+/** How long we wait for the Stripe webhook to grant the access: every second, 10 s max. */
+export const CONFIRM_POLL = { intervalMs: 1000, attempts: 10 };
 
 type Status = 'checking' | 'confirmed' | 'pending';
+type Granted = { level: Exclude<AccessLevel, 'free'>; lifetime: boolean; accessUntil: string | null };
+
+/** Legacy tier name, still expected by the welcome email. */
+const legacyTier = (g: Granted) => (g.level === 'essentiel' ? 'standard' : g.lifetime ? 'lifetime' : 'premium');
+
+const RANK: Record<AccessLevel, number> = { free: 0, essentiel: 1, complet: 2 };
+
+const sameInstant = (a: string | null, b: string | null) =>
+    a === b || (a !== null && b !== null && new Date(a).getTime() === new Date(b).getTime());
+
+/**
+ * Does the access read now reflect the purchase this browser started?
+ * - lifetime → complet with no end date;
+ * - upgrade_pass → complet;
+ * - anything else → at or above the bought level AND a new end date
+ *   (when there was none before, or it is unknown — older markers — the
+ *   level alone decides).
+ */
+function reflectsPurchase(pending: PendingPurchase, access: Granted): boolean {
+    if (pending.offer === 'lifetime') return access.lifetime;
+    if (pending.offer === 'upgrade_pass') return access.level === 'complet';
+    if (RANK[access.level] < RANK[pending.level ?? 'essentiel']) return false;
+    if (pending.before === undefined || pending.before === null) return true;
+    return !sameInstant(access.accessUntil, pending.before);
+}
+
+/**
+ * One read of the access. get_my_access first; on older backends
+ * (PGRST202) the legacy profiles.subscription_tier. null = not paid (yet).
+ */
+async function readAccess(userId: string, useLegacy: { current: boolean }): Promise<Granted | null> {
+    if (!useLegacy.current) {
+        const { data, error } = await supabase.rpc('get_my_access');
+        if (!error) {
+            const row = (Array.isArray(data) ? data[0] : data) as { level?: string; access_until?: string | null } | null | undefined;
+            if (row?.level === 'essentiel' || row?.level === 'complet') {
+                const accessUntil = row.access_until ?? null;
+                return { level: row.level, lifetime: row.level === 'complet' && accessUntil === null, accessUntil };
+            }
+            return null;
+        }
+        if (error.code !== 'PGRST202') return null;
+        useLegacy.current = true;
+    }
+    const { data } = await supabase
+        .from('profiles')
+        .select('subscription_tier')
+        .eq('id', userId)
+        .maybeSingle();
+    switch (resolveTier(data as { subscription_tier?: string | null } | null)) {
+        case 'lifetime': return { level: 'complet', lifetime: true, accessUntil: null };
+        case 'premium': return { level: 'complet', lifetime: false, accessUntil: null };
+        case 'standard': return { level: 'essentiel', lifetime: false, accessUntil: null };
+        default: return null;
+    }
+}
 
 /**
  * Return page after Stripe Checkout.
  * Access is granted server-side by the Stripe webhook. This page only reads
- * the account's tier (polling a few seconds) and celebrates once it is paid;
- * until then it shows a neutral "being confirmed" message. Nothing here is
- * based on localStorage alone.
+ * the account's access (polling a few seconds). With a purchase marker from
+ * this browser it waits until the access reflects THAT purchase (see
+ * reflectsPurchase), then celebrates, tracks purchase_completed once and
+ * clears the marker (a reload never re-tracks). Without a marker it just
+ * shows the current paid access, untracked. Until then: a neutral "being
+ * confirmed" message. Nothing here is based on localStorage alone.
  */
 export default function SubscriptionSuccess() {
     const navigate = useNavigate();
     const { user, loading: authLoading } = useAuth();
     const { t } = useLanguage();
+    const { refresh } = useSubscription();
     const [status, setStatus] = useState<Status>('checking');
+    const [granted, setGranted] = useState<Granted | null>(null);
     const [firstName, setFirstName] = useState('');
+    // Kept in refs so a re-render never restarts the poll or re-sends events.
+    const refreshRef = useRef(refresh);
+    refreshRef.current = refresh;
+    const tRef = useRef(t);
+    tRef.current = t;
+    const trackedRef = useRef(false);
 
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
+        const useLegacy = { current: false };
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let wake: (() => void) | undefined;
+        const sleep = (ms: number) => new Promise<void>((resolve) => {
+            wake = resolve;
+            timer = setTimeout(resolve, ms);
+        });
 
         const run = async () => {
             setStatus('checking');
+            const pending = readPendingPurchase();
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('display_name')
+                .eq('id', user.id)
+                .maybeSingle();
+            if (cancelled) return;
+            const displayName = (profile as { display_name?: string | null } | null)?.display_name || '';
+            if (displayName) setFirstName(String(displayName));
+
             for (let i = 0; i < CONFIRM_POLL.attempts && !cancelled; i++) {
-                const { data } = await supabase
-                    .from('profiles')
-                    .select('subscription_tier, display_name')
-                    .eq('id', user.id)
-                    .maybeSingle();
+                const access = await readAccess(user.id, useLegacy);
                 if (cancelled) return;
-                if (data?.display_name) setFirstName(String(data.display_name));
-                const tier = String(data?.subscription_tier ?? '');
-                if (PAID.has(tier)) {
+                if (access && (!pending || reflectsPurchase(pending, access))) {
+                    setGranted(access);
                     setStatus('confirmed');
-                    // Celebrate + welcome email once, only for a purchase made from this browser.
-                    const pendingTier = localStorage.getItem(PENDING_SUBSCRIPTION_KEY);
-                    if (pendingTier) {
+                    refreshRef.current?.();
+                    // Track, celebrate + welcome email once, only for a purchase made from this browser.
+                    if (pending && !trackedRef.current) {
+                        trackedRef.current = true;
+                        const level = pending.level ?? access.level;
+                        track('purchase_completed', pending.offer ? { level, offer: pending.offer } : { level });
                         localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
-                        toast.success(t('subsuccess.paymentReceived'));
+                        toast.success(tRef.current('subsuccess.paymentReceived'));
                         supabase.functions.invoke('send-email', {
-                            body: { type: 'welcome', data: { email: user.email, firstName: data?.display_name || '', tier } },
+                            body: { type: 'welcome', data: { email: user.email, firstName: displayName, tier: legacyTier(access) } },
                         }).catch((err) => console.error('Welcome email error:', err));
                     }
                     return;
                 }
-                if (i < CONFIRM_POLL.attempts - 1) {
-                    await new Promise((r) => setTimeout(r, CONFIRM_POLL.intervalMs));
-                }
+                if (i < CONFIRM_POLL.attempts - 1) await sleep(CONFIRM_POLL.intervalMs);
             }
             if (!cancelled) setStatus('pending');
         };
 
         run();
-        return () => { cancelled = true; };
-    }, [user, t]);
+        return () => {
+            cancelled = true;
+            if (timer !== undefined) clearTimeout(timer);
+            wake?.();
+        };
+    }, [user]);
 
     const initial = (firstName || '?').trim().charAt(0).toUpperCase();
 
@@ -125,6 +211,12 @@ export default function SubscriptionSuccess() {
                 <h1 className="text-4xl md:text-5xl font-bold font-serif text-foreground mb-4">
                     {t('subsuccess.welcomeAboard')}
                 </h1>
+                {granted && (
+                    <p className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-4 py-1.5 text-sm font-semibold text-primary mb-4">
+                        <ShieldCheck className="h-4 w-4" aria-hidden />
+                        {t('subsuccess.levelActive').replace('{plan}', levelLabel(t, granted.level, granted.lifetime))}
+                    </p>
+                )}
                 <p className="text-muted-foreground text-lg md:text-xl max-w-lg mb-10">
                     {t('subsuccess.journey')}
                 </p>
