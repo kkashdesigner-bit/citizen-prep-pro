@@ -4,8 +4,8 @@ import {
   preflight, json, tooMany, clientIp, serviceClient,
   getAuthedUser, rateLimit, readJson, isAllowedReturnUrl,
 } from './shared.ts';
-import { billingConfigFromEnv, type SubscriptionLite } from './billing.ts';
-import { createCheckout, type CheckoutDeps, type CheckoutTier } from './handler.ts';
+import type { SubscriptionLite } from './billing.ts';
+import { createCheckout, type CheckoutDeps, type CurrentAccessRow, type GrantRow, stripeSessionBody } from './handler.ts';
 
 const DEFAULT_RETURN_URL = 'https://gocivique.fr';
 
@@ -32,16 +32,37 @@ serve(async (req) => {
     const ipLimit = await rateLimit(supabase, `checkout:ip:${clientIp(req)}`, 20, 900, { failClosed: true });
     if (!ipLimit.allowed) return tooMany(req, ipLimit.retryAfter);
 
-    const body = await readJson<{ tier?: unknown; return_url?: unknown }>(req, 2_000);
-    if (!body) return json(req, { error: 'Requête invalide' }, 400);
-    const tier = typeof body.tier === 'string' ? body.tier : '';
+    // { level?, offer, return_url } (or legacy { tier, return_url }): parsed by requestFromBody.
+    const body = await readJson<Record<string, unknown>>(req, 2_000);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(req, { error: 'Requête invalide' }, 400);
     // Only redirect back to our own origins (prevents open-redirect via Stripe).
     const returnUrl = isAllowedReturnUrl(body.return_url) ? (body.return_url as string) : DEFAULT_RETURN_URL;
 
-    const config = billingConfigFromEnv((n) => Deno.env.get(n));
-
+    // Every DB read throws on error: the catch below answers a generic 500,
+    // never a default that would grant or sell something.
     const deps: CheckoutDeps = {
-      config,
+      now: () => new Date(),
+      async getCurrentAccess(userId) {
+        const { data, error } = await supabase.rpc('current_access', { p_user: userId });
+        if (error) throw new Error(`current_access: ${JSON.stringify(error)}`);
+        const rows = data as CurrentAccessRow[] | null;
+        if (!Array.isArray(rows) || rows.length !== 1) throw new Error('current_access: expected one row');
+        return rows[0];
+      },
+      async listGrants(userId) {
+        const { data, error } = await supabase
+          .from('access_grants')
+          .select('level, source, starts_at, ends_at, amount_cents, revoked_at, created_at')
+          .eq('user_id', userId)
+          .is('revoked_at', null);
+        if (error || !data) throw new Error(`listGrants: ${JSON.stringify(error)}`);
+        return data as GrantRow[];
+      },
+      async getExamDate(userId) {
+        const { data, error } = await supabase.from('user_profile').select('exam_date').eq('user_id', userId).maybeSingle();
+        if (error) throw new Error(`getExamDate: ${JSON.stringify(error)}`);
+        return typeof data?.exam_date === 'string' ? data.exam_date : null;
+      },
       async getProfile(userId) {
         const { data, error } = await supabase
           .from('profiles')
@@ -74,46 +95,22 @@ serve(async (req) => {
         }
         return out;
       },
-      async priceIdFor(t: CheckoutTier) {
-        if (t === 'lifetime') return config.lifetimePriceId;
-        const envPrice = Deno.env.get(t === 'premium' ? 'STRIPE_PREMIUM_PRICE_ID' : 'STRIPE_STANDARD_PRICE_ID');
-        if (envPrice) return envPrice;
-        const product = await stripe.products.retrieve(t === 'premium' ? config.premiumProductId : config.standardProductId);
-        return productIdOf(product.default_price);
+      // Price ids come only from env (names from priceEnvVar in _shared/pricing.ts).
+      priceId(envVar) {
+        const v = Deno.env.get(envVar)?.trim();
+        return v ? v : null;
       },
       async createSession(p) {
-        const common = {
-          customer: p.customerId,
-          client_reference_id: p.userId,
-          line_items: [{ price: p.priceId, quantity: 1 }],
-          success_url: p.successUrl,
-          cancel_url: p.cancelUrl,
-          allow_promotion_codes: true,
-          locale: 'fr' as const,
-          metadata: { supabase_user_id: p.userId },
-        };
-        const session = p.mode === 'payment'
-          ? await stripe.checkout.sessions.create({
-            ...common,
-            payment_method_types: ['card'],
-            mode: 'payment',
-            payment_intent_data: { metadata: { supabase_user_id: p.userId, tier: 'lifetime' } },
-          })
-          : await stripe.checkout.sessions.create({
-            ...common,
-            payment_method_types: ['card'],
-            mode: 'subscription',
-            subscription_data: {
-              ...(p.trialDays > 0 ? { trial_period_days: p.trialDays } : {}),
-              metadata: { supabase_user_id: p.userId },
-            },
-          });
+        // Built and tested in handler.ts (stripeSessionBody). No cancel_at here: the
+        // webhook applies metadata.gocivique_cancel_at with subscriptions.update.
+        // deno-lint-ignore no-explicit-any
+        const session = await stripe.checkout.sessions.create(stripeSessionBody(p) as any);
         if (!session.url) throw new Error('Stripe returned no checkout URL');
         return session.url;
       },
     };
 
-    const result = await createCheckout({ user: { id: user.id, email: user.email ?? null }, tier, returnUrl }, deps);
+    const result = await createCheckout({ user: { id: user.id, email: user.email ?? null }, body, returnUrl }, deps);
     return json(req, result.body, result.status);
   } catch (err) {
     console.error('create-checkout-session error:', err);

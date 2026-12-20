@@ -1,95 +1,401 @@
 import { eq, is } from '../_test/assert.ts';
-import { DEFAULT_BILLING_CONFIG as CFG, type SubscriptionLite } from './billing.ts';
-import { createCheckout, type CheckoutDeps, type SessionParams } from './handler.ts';
+import type { SubscriptionLite } from './billing.ts';
+import {
+  type CheckoutDeps,
+  createCheckout,
+  type CurrentAccessRow,
+  type GrantRow,
+  ledgerState,
+  type SessionParams,
+  stripeSessionBody,
+} from './handler.ts';
+
+const NOW = new Date('2026-12-20T10:00:00Z');
+const DAY = 86_400_000;
+const iso = (offsetDays: number) => new Date(NOW.getTime() + offsetDays * DAY).toISOString();
+
+const ENV: Record<string, string> = {
+  STRIPE_ESSENTIEL_MONTHLY_PRICE_ID: 'price_ess_m',
+  STRIPE_COMPLET_MONTHLY_PRICE_ID: 'price_comp_m',
+  STRIPE_ESSENTIEL_PASS3_PRICE_ID: 'price_ess_p3',
+  STRIPE_COMPLET_PASS3_PRICE_ID: 'price_comp_p3',
+  STRIPE_LIFETIME_V2_PRICE_ID: 'price_life',
+};
 
 interface W {
   profile: { stripe_customer_id: string | null; display_name: string | null; subscription_tier: string | null } | null;
+  current: CurrentAccessRow;
+  grants: GrantRow[];
+  examDate: string | null;
   customersByUser: Record<string, string>;
+  subs: Record<string, SubscriptionLite[]>;
+  env: Record<string, string>;
+  /** Every Stripe call, in order. */
+  stripe: string[];
   created: string[];
   saved: string[];
-  subs: Record<string, SubscriptionLite[]>;
   sessions: SessionParams[];
 }
 const w0 = (p: Partial<W> = {}): W => ({
   profile: { stripe_customer_id: null, display_name: 'Ana', subscription_tier: 'free' },
-  customersByUser: {}, created: [], saved: [], subs: {}, sessions: [], ...p,
+  current: { level: 'free', access_until: null, source: null },
+  grants: [], examDate: null, customersByUser: {}, subs: {}, env: { ...ENV },
+  stripe: [], created: [], saved: [], sessions: [], ...p,
 });
+const ok = <T>(v: T) => Promise.resolve(v);
 const deps = (w: W): CheckoutDeps => ({
-  config: CFG,
-  getProfile: async () => w.profile,
-  saveCustomerId: async (_u, c) => { w.saved.push(c); },
-  findCustomerByUserId: async (u) => w.customersByUser[u] ?? null,
-  createCustomer: async () => { const id = `cus_new${w.created.length}`; w.created.push(id); return id; },
-  listSubscriptions: async (c) => w.subs[c] ?? [],
-  priceIdFor: async (t) => ({ standard: 'price_std', premium: 'price_prem', lifetime: CFG.lifetimePriceId }[t]),
-  createSession: async (p) => { w.sessions.push(p); return 'https://checkout.stripe.test/s'; },
+  now: () => NOW,
+  getCurrentAccess: () => ok(w.current),
+  listGrants: () => ok(w.grants),
+  getExamDate: () => ok(w.examDate),
+  getProfile: () => ok(w.profile),
+  saveCustomerId: (_u, c) => { w.saved.push(c); return ok(undefined); },
+  findCustomerByUserId: (u) => { w.stripe.push('customers.search'); return ok(w.customersByUser[u] ?? null); },
+  createCustomer: () => {
+    w.stripe.push('customers.create');
+    const id = `cus_new${w.created.length}`;
+    w.created.push(id);
+    return ok(id);
+  },
+  listSubscriptions: (c) => { w.stripe.push('subscriptions.list'); return ok(w.subs[c] ?? []); },
+  priceId: (name) => w.env[name] ?? null,
+  createSession: (p) => { w.stripe.push('checkout.sessions.create'); w.sessions.push(p); return ok('https://checkout.stripe.test/s'); },
 });
 const user = { id: 'u1', email: 'ana@ex.fr' };
-const sub = (id: string, status: string): SubscriptionLite => ({ id, status, productId: CFG.standardProductId, created: 1 });
+const RET = 'https://gocivique.fr/settings';
+const run = (w: W, body: Record<string, unknown>) => createCheckout({ user, body, returnUrl: RET }, deps(w));
+const sub = (id: string, status: string): SubscriptionLite => ({ id, status, productId: 'prod_x', created: 1 });
+const grant = (p: Partial<GrantRow>): GrantRow => ({
+  level: 'essentiel', source: 'monthly', starts_at: iso(-10), ends_at: iso(20),
+  amount_cents: 0, revoked_at: null, created_at: iso(-10), ...p,
+});
+const codeOf = (r: { status: number; body: Record<string, unknown> }) => [r.status, r.body.code];
+
+// ---- c1 behaviours, ported to the v2 body -----------------------------------
 
 Deno.test('first subscription: new customer with metadata, 3-day trial, /success URL', async () => {
   const w = w0();
-  const r = await createCheckout({ user, tier: 'premium', returnUrl: 'https://gocivique.fr/settings' }, deps(w));
+  const r = await run(w, { level: 'complet', offer: 'monthly' });
   eq(r, { status: 200, body: { url: 'https://checkout.stripe.test/s' } });
   eq(w.created, ['cus_new0']);
   eq(w.saved, ['cus_new0']);
   const s = w.sessions[0];
-  eq([s.mode, s.priceId, s.trialDays, s.customerId, s.userId], ['subscription', 'price_prem', 3, 'cus_new0', 'u1']);
+  eq([s.mode, s.line, s.trialDays, s.cancelAt, s.customerId, s.userId], ['subscription', { priceId: 'price_comp_m' }, 3, null, 'cus_new0', 'u1']);
+  eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' });
   is(s.successUrl, 'https://gocivique.fr/success?session_id={CHECKOUT_SESSION_ID}');
-  is(s.cancelUrl, 'https://gocivique.fr/settings');
+  is(s.cancelUrl, RET);
+});
+
+Deno.test('legacy { tier } body still works: premium → complet monthly, standard → essentiel monthly', async () => {
+  const a = w0();
+  is((await run(a, { tier: 'premium' })).status, 200);
+  eq([a.sessions[0].line, a.sessions[0].metadata.level, a.sessions[0].metadata.offer], [{ priceId: 'price_comp_m' }, 'complet', 'monthly']);
+  const b = w0();
+  is((await run(b, { tier: 'standard' })).status, 200);
+  eq(b.sessions[0].line, { priceId: 'price_ess_m' });
+  const c = w0();
+  is((await run(c, { tier: 'lifetime' })).status, 200);
+  eq([c.sessions[0].mode, c.sessions[0].line, c.sessions[0].metadata.level], ['payment', { priceId: 'price_life' }, 'complet']);
 });
 
 Deno.test('trial is given once per customer ever', async () => {
-  const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'free' }, subs: { cus_1: [sub('old', 'canceled')] } });
-  const r = await createCheckout({ user, tier: 'standard', returnUrl: 'https://gocivique.fr' }, deps(w));
+  const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null }, subs: { cus_1: [sub('old', 'canceled')] } });
+  const r = await run(w, { level: 'essentiel', offer: 'monthly' });
   is(r.status, 200);
   is(w.sessions[0].trialDays, 0);
   eq(w.created, []);
 });
 
-Deno.test('an open subscription blocks a second subscription checkout (409 has_subscription)', async () => {
-  for (const status of ['active', 'trialing', 'past_due']) {
-    const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' }, subs: { cus_1: [sub('s', status)] } });
-    const r = await createCheckout({ user, tier: 'premium', returnUrl: 'https://gocivique.fr' }, deps(w));
-    eq(r, { status: 409, body: { error: 'Vous avez déjà un abonnement actif.', code: 'has_subscription' } }, status);
-    eq(w.sessions, []);
+Deno.test('an open Stripe subscription blocks a monthly checkout (409 has_subscription), no customer or session', async () => {
+  for (const status of ['active', 'trialing', 'past_due', 'incomplete', 'unpaid', 'paused']) {
+    const w = w0({ customersByUser: { u1: 'cus_meta' }, subs: { cus_meta: [sub('s', status)] } });
+    const r = await run(w, { level: 'complet', offer: 'monthly' });
+    eq(codeOf(r), [409, 'has_subscription'], status);
+    eq([w.sessions, w.created, w.saved], [[], [], []], status);
   }
 });
 
-Deno.test('lifetime owners cannot start any checkout (409 lifetime_owner)', async () => {
-  const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'lifetime' } });
-  for (const tier of ['standard', 'premium', 'lifetime']) {
-    const r = await createCheckout({ user, tier, returnUrl: 'https://gocivique.fr' }, deps(w));
-    is(r.status, 409, tier);
-    is((r.body as { code: string }).code, 'lifetime_owner');
+Deno.test('lifetime owners cannot start any checkout (409 already_lifetime, replaces c1 lifetime_owner)', async () => {
+  for (const body of [{ tier: 'standard' }, { level: 'complet', offer: 'monthly' }, { offer: 'lifetime' }, { offer: 'upgrade_pass' }]) {
+    const w = w0({
+      current: { level: 'complet', access_until: null, source: 'lifetime' },
+      grants: [grant({ level: 'complet', source: 'legacy', ends_at: null })],
+    });
+    eq(codeOf(await run(w, body)), [409, 'already_lifetime'], JSON.stringify(body));
+    eq(w.stripe, []);
   }
 });
 
 Deno.test('lifetime purchase is a one-time payment and is allowed while subscribed', async () => {
-  const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' }, subs: { cus_1: [sub('s', 'active')] } });
-  const r = await createCheckout({ user, tier: 'lifetime', returnUrl: 'https://gocivique.fr' }, deps(w));
+  const w = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null },
+    subs: { cus_1: [sub('s', 'active')] },
+    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ source: 'monthly', amount_cents: 0, created_at: iso(-40) })],
+  });
+  const r = await run(w, { offer: 'lifetime' });
   is(r.status, 200);
-  eq([w.sessions[0].mode, w.sessions[0].priceId, w.sessions[0].trialDays], ['payment', CFG.lifetimePriceId, 0]);
+  eq([w.sessions[0].mode, w.sessions[0].line, w.sessions[0].trialDays], ['payment', { priceId: 'price_life' }, 0]);
+  eq(w.sessions[0].metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'lifetime', credit_cents: '0' });
 });
 
 Deno.test('existing Stripe customer is reused only by metadata match, never by email', async () => {
   const w = w0({ customersByUser: { u1: 'cus_meta' } });
-  await createCheckout({ user, tier: 'standard', returnUrl: 'https://gocivique.fr' }, deps(w));
+  await run(w, { level: 'essentiel', offer: 'monthly' });
   eq([w.created, w.saved, w.sessions[0].customerId], [[], ['cus_meta'], 'cus_meta']);
 });
 
-Deno.test('invalid or retired tiers are rejected (yearly is not for sale)', async () => {
-  for (const tier of ['yearly', 'free', '', 'admin']) {
-    const r = await createCheckout({ user, tier, returnUrl: 'https://gocivique.fr' }, deps(w0()));
-    eq(r.status, 400, tier);
+Deno.test('profile customer id is used without a search and not re-saved', async () => {
+  const w = w0({ profile: { stripe_customer_id: 'cus_p', display_name: null, subscription_tier: null } });
+  await run(w, { level: 'essentiel', offer: 'pass_3m' });
+  eq([w.stripe, w.saved, w.sessions[0].customerId], [['subscriptions.list', 'checkout.sessions.create'], [], 'cus_p']);
+});
+
+Deno.test('invalid or retired offers are 400 invalid_offer (replaces c1 invalid_tier), before any Stripe call', async () => {
+  const bodies = [{ tier: 'yearly' }, { tier: 'free' }, { tier: '' }, { tier: 'admin' }, {}, { offer: 'yearly' }, { offer: 'monthly' }, { offer: 'pass_3m', level: 'premium' }];
+  for (const body of bodies) {
+    const w = w0();
+    eq(codeOf(await run(w, body)), [400, 'invalid_offer'], JSON.stringify(body));
+    eq(w.stripe, []);
   }
 });
 
-Deno.test('missing price configuration is a 500, not a wrong price', async () => {
+Deno.test('missing price configuration is 500 price_not_configured and Stripe is never called', async () => {
+  const w = w0({ env: {} });
+  const r = await run(w, { level: 'essentiel', offer: 'monthly' });
+  eq(codeOf(r), [500, 'price_not_configured']);
+  eq(w.stripe, []);
+  const blank = w0({ env: { ...ENV, STRIPE_COMPLET_PASS3_PRICE_ID: '' } });
+  eq(codeOf(await run(blank, { level: 'complet', offer: 'pass_3m' })), [500, 'price_not_configured']);
+  eq(blank.stripe, []);
+});
+
+// ---- v2 ------------------------------------------------------------------
+
+Deno.test('a decide error (lower_level) makes no Stripe call at all', async () => {
+  const w = w0({
+    current: { level: 'complet', access_until: iso(20), source: 'pass' },
+    grants: [grant({ level: 'complet', source: 'pass_3m' })],
+  });
+  for (const body of [{ level: 'essentiel', offer: 'pass_3m' }, { level: 'essentiel', offer: 'monthly' }]) {
+    eq(codeOf(await run(w, body)), [409, 'lower_level']);
+  }
+  eq([w.stripe, w.created, w.saved, w.sessions], [[], [], [], []]);
+});
+
+Deno.test('ledger-only errors (has_pass, nothing_to_upgrade) make no Stripe call', async () => {
+  const w = w0({
+    current: { level: 'essentiel', access_until: iso(20), source: 'pass' },
+    grants: [grant({ source: 'pass_3m' })],
+  });
+  eq(codeOf(await run(w, { level: 'complet', offer: 'monthly' })), [409, 'has_pass']);
+  const f = w0();
+  eq(codeOf(await run(f, { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
+  eq([w.stripe, f.stripe], [[], []]);
+});
+
+Deno.test('monthly with a future exam date carries the cancel time; no customer is created before the decision', async () => {
+  const w = w0({ examDate: '2027-02-04' });
+  is((await run(w, { level: 'essentiel', offer: 'monthly' })).status, 200);
+  is(typeof w.sessions[0].cancelAt, 'number');
+  eq(w.stripe, ['customers.search', 'customers.create', 'checkout.sessions.create']);
+});
+
+Deno.test('upgrade_pass: price_data amount from the remaining essentiel pass time', async () => {
+  const w = w0({
+    current: { level: 'essentiel', access_until: iso(45), source: 'pass' },
+    grants: [grant({ source: 'pass_3m', starts_at: iso(-45), ends_at: iso(45), amount_cents: 1999, created_at: iso(-45) })],
+  });
+  is((await run(w, { offer: 'upgrade_pass' })).status, 200);
+  const s = w.sessions[0];
+  eq([s.mode, s.line], ['payment', { amountCents: 500, name: 'GoCivique – mise à niveau Complet' }]);
+  eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '500' });
+});
+
+Deno.test('lifetime with a recent payment: price_data with the credit deducted', async () => {
+  const w = w0({
+    current: { level: 'complet', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ level: 'complet', source: 'monthly', amount_cents: 1199, created_at: iso(-10) })],
+  });
+  is((await run(w, { offer: 'lifetime' })).status, 200);
+  eq(w.sessions[0].line, { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' });
+  is(w.sessions[0].metadata.credit_cents, '1199');
+});
+
+Deno.test('pass bought over an essentiel monthly flags the monthly for cancellation', async () => {
+  const w = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null },
+    subs: { cus_1: [sub('s', 'active')] },
+    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ source: 'monthly' })],
+  });
+  is((await run(w, { level: 'essentiel', offer: 'pass_3m' })).status, 200);
+  eq(w.sessions[0].metadata.cancel_monthly_at_period_end, '1');
+  eq(w.sessions[0].line, { priceId: 'price_ess_p3' });
+});
+
+Deno.test('a database error propagates (generic 500 in index.ts), it never defaults to free', async () => {
   const w = w0();
   const d = deps(w);
-  d.priceIdFor = async () => null;
-  const r = await createCheckout({ user, tier: 'standard', returnUrl: 'https://gocivique.fr' }, d);
-  is(r.status, 500);
-  eq(w.sessions, []);
+  d.getCurrentAccess = () => Promise.reject(new Error('db down'));
+  let threw = false;
+  try { await createCheckout({ user, body: { offer: 'lifetime' }, returnUrl: RET }, d); } catch { threw = true; }
+  is(threw, true);
+  eq(w.stripe, []);
+});
+
+// ---- ledgerState -----------------------------------------------------------
+
+Deno.test('ledgerState: active grants, upgradeable essentiel passes, last-30-day payments', () => {
+  const s = ledgerState(
+    { level: 'essentiel', access_until: iso(40), source: 'pass' },
+    [
+      grant({ source: 'pass_3m', starts_at: iso(-50), ends_at: iso(40), amount_cents: 1999, created_at: iso(-50) }),
+      grant({ source: 'extension', starts_at: iso(40), ends_at: iso(71), amount_cents: 999, created_at: iso(-5) }), // queued
+      grant({ source: 'monthly', starts_at: iso(-60), ends_at: iso(-30), amount_cents: 799, created_at: iso(-29) }), // ended
+      grant({ level: 'complet', source: 'pass_exam', starts_at: iso(-80), ends_at: iso(-1), amount_cents: 4499, created_at: iso(-80) }),
+      grant({ source: 'pass_exam', revoked_at: iso(-1), amount_cents: 2999, created_at: iso(-2) }), // revoked
+    ],
+    NOW,
+  );
+  eq([s.level, s.accessUntil?.toISOString(), s.source], ['essentiel', iso(40), 'pass']);
+  eq(s.activeBySource, [{ source: 'pass_3m', level: 'essentiel' }]);
+  eq(s.grantsForUpgrade.map((g) => [g.offer, g.startsAt.toISOString(), g.endsAt.toISOString()]), [
+    ['pass_3m', iso(-50), iso(40)],
+    ['extension', iso(40), iso(71)],
+  ]);
+  eq(s.paymentsLast30d, [999, 799]);
+});
+
+Deno.test('ledgerState rejects unknown levels, sources and dates instead of guessing', () => {
+  const bad: [CurrentAccessRow, GrantRow[]][] = [
+    [{ level: 'gold', access_until: null, source: null }, []],
+    [{ level: 'complet', access_until: 'not a date', source: 'pass' }, []],
+    [{ level: 'free', access_until: null, source: null }, [grant({ source: 'gift' })]],
+    [{ level: 'free', access_until: null, source: null }, [grant({ level: 'platinum' })]],
+    [{ level: 'free', access_until: null, source: null }, [grant({ starts_at: 'x' })]],
+  ];
+  for (const [c, g] of bad) {
+    let threw = false;
+    try { ledgerState(c, g, NOW); } catch { threw = true; }
+    is(threw, true, JSON.stringify([c, g[0]?.source, g[0]?.level]));
+  }
+});
+
+// ---- stripeSessionBody -------------------------------------------------------
+
+const base: Omit<SessionParams, 'mode' | 'line' | 'trialDays' | 'cancelAt' | 'metadata'> = {
+  customerId: 'cus_1', userId: 'u1',
+  successUrl: 'https://gocivique.fr/success?session_id={CHECKOUT_SESSION_ID}', cancelUrl: RET,
+};
+
+Deno.test('stripeSessionBody (subscription): no cancel_at, gocivique_cancel_at in subscription metadata, trial only when 3', () => {
+  const md = { supabase_user_id: 'u1', level: 'essentiel', offer: 'monthly' };
+  const b = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'price_ess_m' }, trialDays: 3, cancelAt: 1801090800, metadata: md });
+  eq(b, {
+    mode: 'subscription',
+    customer: 'cus_1',
+    client_reference_id: 'u1',
+    line_items: [{ price: 'price_ess_m', quantity: 1 }],
+    success_url: base.successUrl,
+    cancel_url: RET,
+    allow_promotion_codes: true,
+    locale: 'fr',
+    payment_method_types: ['card'],
+    metadata: md,
+    subscription_data: { trial_period_days: 3, metadata: { ...md, gocivique_cancel_at: '1801090800' } },
+  });
+  const noTrial = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p' }, trialDays: 0, cancelAt: null, metadata: md });
+  eq(noTrial.subscription_data, { metadata: md });
+  is(JSON.stringify(b).includes('"cancel_at"'), false);
+});
+
+Deno.test('stripeSessionBody (payment): price or price_data, metadata on session and payment intent', () => {
+  const md = { supabase_user_id: 'u1', level: 'complet', offer: 'lifetime', credit_cents: '1199' };
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' }, trialDays: 0, cancelAt: null, metadata: md });
+  eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
+  eq([b.mode, b.metadata, b.payment_intent_data], ['payment', md, { metadata: md }]);
+  is('subscription_data' in b, false);
+  const p = stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'price_ess_p3' }, trialDays: 0, cancelAt: null, metadata: md });
+  eq(p.line_items, [{ price: 'price_ess_p3', quantity: 1 }]);
+  // promotion codes only on fixed prices, never on a credited / pro-rata price_data amount
+  is(p.allow_promotion_codes, true);
+  is(b.allow_promotion_codes, false);
+});
+
+// ---- review follow-ups ------------------------------------------------------
+
+Deno.test('c1 profile lifetime with no ledger grant → 409 already_lifetime, zero Stripe calls', async () => {
+  for (const body of [{ tier: 'premium' }, { offer: 'lifetime' }]) {
+    const w = w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'lifetime' } });
+    eq(codeOf(await run(w, body)), [409, 'already_lifetime'], JSON.stringify(body));
+    eq([w.stripe, w.saved], [[], []]);
+  }
+});
+
+Deno.test('backfilled legacy complet grant with a NULL end → already_lifetime', async () => {
+  const w = w0({
+    current: { level: 'complet', access_until: null, source: 'lifetime' },
+    grants: [grant({ level: 'complet', source: 'legacy', ends_at: null, starts_at: iso(-3) })],
+  });
+  eq(codeOf(await run(w, { offer: 'lifetime' })), [409, 'already_lifetime']);
+  eq(w.stripe, []);
+});
+
+Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → payment flagged to cancel the monthly', async () => {
+  const w = w0({ customersByUser: { u1: 'cus_meta' }, subs: { cus_meta: [sub('s', 'active')] } });
+  is((await run(w, { level: 'essentiel', offer: 'pass_3m' })).status, 200);
+  eq([w.sessions[0].mode, w.sessions[0].metadata.cancel_monthly_at_period_end], ['payment', '1']);
+});
+
+Deno.test('customer found by metadata + has_subscription refusal → customer id not saved', async () => {
+  const w = w0({ customersByUser: { u1: 'cus_meta' }, subs: { cus_meta: [sub('s', 'trialing')] } });
+  eq(codeOf(await run(w, { level: 'essentiel', offer: 'monthly' })), [409, 'has_subscription']);
+  eq([w.saved, w.created, w.stripe], [[], [], ['customers.search', 'subscriptions.list']]);
+});
+
+Deno.test('lifetime price env unset: credited lifetime still works (price_data), uncredited is 500', async () => {
+  const env = { ...ENV };
+  delete env.STRIPE_LIFETIME_V2_PRICE_ID;
+  const credited = w0({ env, grants: [grant({ source: 'monthly', amount_cents: 799, created_at: iso(-3) })],
+    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' } });
+  is((await run(credited, { offer: 'lifetime' })).status, 200);
+  eq(credited.sessions[0].line, { amountCents: 6200, name: 'GoCivique – Accès à vie Complet' });
+  const plain = w0({ env: { ...env } });
+  eq(codeOf(await run(plain, { offer: 'lifetime' })), [500, 'price_not_configured']);
+  eq(plain.stripe, []);
+});
+
+Deno.test('legacy and mixed bodies at handler level', async () => {
+  const life = w0();
+  is((await run(life, { tier: 'lifetime' })).status, 200);
+  eq([life.sessions[0].mode, life.sessions[0].metadata.offer], ['payment', 'lifetime']);
+  eq(codeOf(await run(w0(), { tier: 'yearly' })), [400, 'invalid_offer']);
+  const both = w0();
+  is((await run(both, { tier: 'premium', offer: 'pass_3m', level: 'essentiel' })).status, 200);
+  eq([both.sessions[0].mode, both.sessions[0].line, both.sessions[0].metadata.offer], ['payment', { priceId: 'price_ess_p3' }, 'pass_3m']);
+  const nul = w0();
+  is((await run(nul, { tier: 'standard', offer: null })).status, 200);
+  eq(nul.sessions[0].line, { priceId: 'price_ess_m' });
+});
+
+Deno.test('ledgerState boundaries: ends_at == now, future start, 30-day edge, string amounts', () => {
+  const now = iso(0);
+  const s = ledgerState(
+    { level: 'free', access_until: null, source: null },
+    [
+      grant({ source: 'pass_3m', starts_at: iso(-90), ends_at: now, created_at: iso(-90) }), // ended exactly now
+      grant({ source: 'pass_exam', starts_at: iso(1), ends_at: iso(180), amount_cents: '2999', created_at: iso(-1) }), // queued
+      grant({ source: 'monthly', amount_cents: 1199, created_at: iso(-30) }), // exactly 30 days ago
+    ],
+    NOW,
+  );
+  eq(s.activeBySource, [{ source: 'monthly', level: 'essentiel' }]);
+  eq(s.grantsForUpgrade.map((g) => g.offer), ['pass_exam']);
+  eq(s.paymentsLast30d, [2999]);
+  for (const amount_cents of ['12a', '', 'NaN', null as unknown as string]) {
+    let threw = false;
+    try { ledgerState({ level: 'free', access_until: null, source: null }, [grant({ amount_cents })], NOW); } catch { threw = true; }
+    is(threw, true, String(amount_cents));
+  }
 });
