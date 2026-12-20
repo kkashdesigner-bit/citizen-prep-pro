@@ -99,7 +99,7 @@ const MESSAGES: Record<string, string> = {
 const fail = (status: number, code: string): CheckoutResult => ({ status, body: { error: MESSAGES[code], code } });
 
 const LEVELS = new Set(['essentiel', 'complet']);
-const SOURCES = new Set(['monthly', 'pass_3m', 'pass_exam', 'extension', 'lifetime', 'legacy']);
+const SOURCES = new Set(['monthly', 'pass_3m', 'pass_exam', 'extension', 'lifetime', 'legacy', 'referral']);
 const PASS_SOURCES = new Set(['pass_3m', 'pass_exam', 'extension']);
 const SUBSCRIPTION_SOURCES = new Set(['monthly', 'legacy']);
 const DAY_MS = 86_400_000;

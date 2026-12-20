@@ -19,6 +19,9 @@
 // - grants are revoked (revoked_at), never deleted.
 // - v2 purchases no longer write profiles.subscription_tier / is_subscribed;
 //   refunds and disputes still reset them to free (legacy lifetime guard).
+// - a referred user's first paid charge of at least the complet monthly price gives
+//   one complet month to them and to their referrer (rewardReferral); a refund or
+//   dispute of that charge takes it back (revokeReferralReward).
 
 import {
   type BillingConfig,
@@ -46,6 +49,18 @@ import {
   passStackEnd,
   paymentRef,
   type PriceMap,
+  ENDS_WITH_PERIOD,
+  MIN_REFERRAL_PAYMENT_CENTS,
+  referralGrantRef,
+  type ReferralLite,
+  referralPushDecision,
+  referralPushKey,
+  insidePushWindow,
+  parsePushMarker,
+  pushMarkers,
+  pushMarkerValue,
+  type ReferralRole,
+  referralRewardPlan,
   refundPlan,
   type SubscriptionDetail,
   subscriptionLines,
@@ -66,6 +81,8 @@ export type ProfilePatch = Partial<Pick<ProfileRow,
   'subscription_tier' | 'is_subscribed' | 'stripe_customer_id' | 'stripe_subscription_id'>>;
 
 export interface SubscriptionUpdate {
+  /** Unix seconds: the next billing date (the subscription is in trial until then). */
+  trial_end?: number;
   cancel_at?: number;
   cancel_at_period_end?: boolean;
   proration_behavior?: 'none';
@@ -101,7 +118,28 @@ export interface WebhookDeps {
     insertGrant(row: GrantRow): Promise<boolean>;
     /** Must throw on error or when no row was updated. */
     /** revoked_at: null un-revokes (only to give back time when an upgrade is refunded). */
-    updateGrant(id: string, patch: { ends_at?: Date; revoked_at?: Date | null }): Promise<void>;
+    updateGrant(id: string, patch: { starts_at?: Date; ends_at?: Date; revoked_at?: Date | null }): Promise<void>;
+    /** The referrals row whose referred_user_id is the user, or null. Throws on error. */
+    getReferralForReferred(userId: string): Promise<ReferralLite | null>;
+    /**
+     * UPDATE referrals SET reward_ref = rewardRef WHERE id AND status = 'linked' AND
+     * (reward_ref IS NULL OR reward_ref = rewardRef). true when the row is now claimed
+     * by this charge. Throws on error.
+     */
+    claimReferralReward(id: string, rewardRef: string): Promise<boolean>;
+    /**
+     * UPDATE referrals SET status 'converted', converted_at WHERE id AND status = 'linked'
+     * AND reward_ref = rewardRef. true when a row was updated. Throws on error.
+     */
+    markReferralConverted(id: string, rewardRef: string, at: Date): Promise<boolean>;
+    /** The user's referral rows as referrer with status 'converted'. Throws on error. */
+    listConvertedReferralsAsReferrer(referrerId: string): Promise<ReferralLite[]>;
+    /** Sets <role>_push_sub / _from / _to on the referral (written before the Stripe call). Throws on error or when no row was updated. */
+    recordReferralPush(id: string, role: ReferralRole, subscriptionId: string, from: Date, to: Date): Promise<void>;
+    /** Clears <role>_push_sub / _from / _to. Throws on error. */
+    clearReferralPush(id: string, role: ReferralRole): Promise<void>;
+    /** A referrals row whose reward_ref is one of refs, or null. Throws on error. */
+    findReferralByRewardRef(refs: string[]): Promise<ReferralLite | null>;
   };
   stripe: {
     /** Every subscription of the customer, any status. */
@@ -120,6 +158,11 @@ export interface WebhookDeps {
     cancelSubscriptionNow(subscriptionId: string): Promise<void>;
     /** The invoice paid by this PaymentIntent, if any (read through the pinned API version). */
     getInvoiceIdForPaymentIntent(paymentIntentId: string): Promise<string | null>;
+    /**
+     * True when the payment's charge is already fully refunded (amount_refunded >= amount),
+     * looked up by payment_intent, else by invoice. Throws on error.
+     */
+    isFullyRefunded(p: { paymentIntentId: string | null; invoiceId: string | null }): Promise<boolean>;
   };
   /** Best effort: failures are logged, never fail the event. */
   sendEmail(type: string, data: { email: string; firstName: string; tier: string }): Promise<void>;
@@ -332,7 +375,7 @@ async function applySubscriptionMetadata(s: SubscriptionDetail, ctx: Ctx): Promi
 }
 
 /** Durable "this subscription ends with its current period" flag; stripe-portal's sync_exam_date never moves such a subscription. */
-export const ENDS_WITH_PERIOD = 'gocivique_ends_with_period';
+export { ENDS_WITH_PERIOD };
 
 /**
  * Ends the subscription at its current period end. Already ending by then → no call
@@ -424,6 +467,7 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
       stripe_ref: paymentRef(session),
     }, ctx);
     await cancelOpenSubscriptionsNow(customerId, ctx);
+    await rewardReferral(profile.id, paymentRef(session), session.amount_total ?? 0, checkoutPayment(o, session), ctx);
     return;
   }
 
@@ -478,6 +522,7 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
       if (OPEN_STATUSES.has(s.status) && !RUNNING_STATUSES.has(s.status)) await deps.stripe.cancelSubscriptionNow(s.id);
     }
   }
+  await rewardReferral(profile.id, g.stripe_ref, g.amount_cents, checkoutPayment(o, session), ctx);
 }
 
 async function onSubscriptionCreated(o: Record<string, unknown>, ctx: Ctx): Promise<void> {
@@ -518,11 +563,22 @@ async function onInvoicePaid(o: Record<string, unknown>, ctx: Ctx): Promise<void
     ctx.notes.push({ kind: 'empty_invoice_period', details: { profile: profile.id, invoice: idOf(o.id), cancel_at: cancelAt } });
     return;
   }
+  // A 0 € invoice for a period inside one of our referral push windows comes from the
+  // trial the push created: the referral grant already covers that window.
+  if (g.amount_cents === 0 && g.ends_at !== null && insidePushWindow(s.metadata, g.starts_at, g.ends_at)) {
+    ctx.notes.push({ kind: 'zero_invoice_in_referral_push', details: { profile: profile.id, invoice: idOf(o.id), subscription: subId } });
+    return;
+  }
   await writeGrant(profile.id, g, ctx);
   if (g.source === 'legacy') {
     const backfill = grants.find((x) => x.stripe_ref === `legacy-sub-${profile.id}`);
     if (backfill) await revokeGrant(backfill, ctx);
   }
+  // amount_paid: what was charged after discounts (0 for a trial).
+  const paidAt = (o.status_transitions as { paid_at?: unknown } | undefined)?.paid_at;
+  await rewardReferral(profile.id, invoice.id, g.amount_cents, {
+    paidAt: typeof paidAt === 'number' ? paidAt : null, paymentIntentId: idOf(o.payment_intent), invoiceId: invoice.id,
+  }, ctx);
 }
 
 async function onSubscriptionDeleted(customerId: string | null, ctx: Ctx): Promise<void> {
@@ -590,6 +646,10 @@ async function revokeForPayment(
     if (invoiceId) plan = refundPlan(all, paymentIntentId, invoiceId);
   }
   const info = { ...details, profile: profile.id, payment_intent: paymentIntentId, invoice: invoiceId };
+  // The referral reward this payment earned (if any) goes with it, for both people.
+  const known = [paymentIntentId, invoiceId].filter((r): r is string => !!r);
+  const rewarded = known.length > 0 ? await deps.db.findReferralByRewardRef(known) : null;
+  const referralRevoked = rewarded ? await revokeReferralReward(rewarded, ctx, { userId: profile.id, grants: all }) : [];
   const revokedKind = what === 'refund' ? 'access_revoked_refund' : 'access_revoked_dispute';
   const unmatchedKind = what === 'refund' ? 'refund_no_matching_grant' : 'dispute_no_matching_grant';
 
@@ -606,7 +666,9 @@ async function revokeForPayment(
   for (const r of plan.restore) {
     await deps.db.updateGrant(r.id, r.unrevoke ? { revoked_at: null } : { ends_at: r.ends_at });
   }
-  for (const id of revoke) await deps.db.updateGrant(id, { revoked_at: new Date(now.getTime()) });
+  for (const id of revoke) {
+    if (!referralRevoked.includes(id)) await deps.db.updateGrant(id, { revoked_at: new Date(now.getTime()) });
+  }
 
   await cancelOpenSubscriptionsNow(customerId ?? profile.stripe_customer_id, ctx);
   const gone = new Set(revoke);
@@ -617,8 +679,221 @@ async function revokeForPayment(
   }
   ctx.notes.push({
     kind: revokedKind,
-    details: { ...info, revoked: revoke, restored: plan.restore.map((r) => r.id), previous_tier: profile.subscription_tier },
+    details: {
+      ...info, revoked: revoke, restored: plan.restore.map((r) => r.id), previous_tier: profile.subscription_tier,
+      referral_revoked: referralRevoked,
+    },
   });
+}
+
+// ── referral reward ─────────────────────────────────────────────
+/** The rewarding charge: when it was paid (unix seconds, null = unknown) and how to look it up. */
+interface ChargeInfo {
+  paidAt: number | null;
+  paymentIntentId: string | null;
+  invoiceId: string | null;
+}
+
+/** A payment checkout's charge: paid when the session was created (checkout.session.created). */
+function checkoutPayment(o: Record<string, unknown>, session: CheckoutSessionLite): ChargeInfo {
+  return { paidAt: typeof o.created === 'number' ? o.created : null, paymentIntentId: idOf(session.payment_intent), invoiceId: null };
+}
+
+/**
+ * The referred user's first qualifying charge (rewardRef: the invoice id, or the
+ * checkout's payment_intent; amountCents: what was charged after discounts) → one
+ * complet month for them and for their referrer (referralRewardPlan: minimum amount,
+ * cap, lifetime owners, users who paid before the link).
+ * Called after the charge's own grant is written. A subscription checkout is rewarded
+ * through its invoice.paid only. Nothing is given, and the link stays open for a
+ * later qualifying charge, when:
+ * - the charge is under MIN_REFERRAL_PAYMENT_CENTS;
+ * - it was paid before the link was made (invoice status_transitions.paid_at, or the
+ *   checkout session's created; unknown = not before);
+ * - Stripe already reports it fully refunded (its refund event came first).
+ *
+ * Order (crash and refund safety):
+ * 1. claim the link for this charge (reward_ref); a link claimed by another charge
+ *    (still in flight or done) stops here;
+ * 2. give each person their reward (giveReward: grant, or a push of their renewing
+ *    complet monthly); every step is idempotent, so a crash-retry redoes nothing twice;
+ * 3. mark the link 'converted' (only while 'linked' and claimed by this charge).
+ * A refund or dispute of the charge finds the link by reward_ref from step 1 on and
+ * closes it ('converted') before taking the reward back, so a later retry stops at
+ * step 1. If the link was closed between steps 2 and 3, step 3 fails and this run
+ * takes back what it gave.
+ *
+ * Revocation: a full refund or a dispute of the rewarding charge takes the reward
+ * back and closes the link (see revokeReferralReward). Partial refunds are handled
+ * by the partial_refund alert.
+ */
+async function rewardReferral(userId: string, rewardRef: string, amountCents: number, charge: ChargeInfo, ctx: Ctx): Promise<void> {
+  const { deps, now } = ctx;
+  if (!(amountCents >= MIN_REFERRAL_PAYMENT_CENTS)) return;
+  const referral = await deps.db.getReferralForReferred(userId);
+  if (!referral || referral.status !== 'linked') return;
+  if (referral.reward_ref !== null && referral.reward_ref !== rewardRef) return;
+  if (charge.paidAt !== null && charge.paidAt * 1000 < referral.created_at.getTime()) return;
+  const referredGrants = await deps.db.listGrants(userId);
+  const referred = await deps.db.getProfile(userId);
+  const referrerGrants = await deps.db.listGrants(referral.referrer_user_id);
+  const referrer = await deps.db.getProfile(referral.referrer_user_id);
+  const plan = referralRewardPlan({
+    referral,
+    referredGrants,
+    referrerGrants,
+    referrerConverted: await deps.db.listConvertedReferralsAsReferrer(referral.referrer_user_id),
+    referredLifetime: isLifetimeOwner(referred?.subscription_tier ?? null, referredGrants),
+    referrerLifetime: isLifetimeOwner(referrer?.subscription_tier ?? null, referrerGrants),
+    rewardRef,
+    now,
+  });
+  if (plan.skip) return;
+  if (await deps.stripe.isFullyRefunded({ paymentIntentId: charge.paymentIntentId, invoiceId: charge.invoiceId })) return;
+  if (!await deps.db.claimReferralReward(referral.id, rewardRef)) return;
+
+  for (const row of plan.grants) {
+    const role: ReferralRole = row.user_id === referral.referred_user_id ? 'referred' : 'referrer';
+    await giveReward(referral, role, row, role === 'referred' ? referred : referrer, ctx);
+  }
+  if (!await deps.db.markReferralConverted(referral.id, rewardRef, new Date(now.getTime()))) {
+    // The link was closed meanwhile (a refund or dispute of this charge): take back what was given.
+    const current = await deps.db.getReferralForReferred(userId);
+    if (current) await revokeReferralReward(current, ctx);
+  }
+}
+
+/**
+ * One person's reward (see referralPushDecision). Checked first, so a retry never
+ * gives a second, different reward:
+ * - this referral's push marker on one of their subscriptions (a push made by an
+ *   earlier run) → finish it: record it on the row and write its pushed-month grant;
+ * - otherwise their reward grant (referralGrantRef, live or revoked) already exists →
+ *   nothing (even if they have started a monthly since).
+ * Then:
+ * - push: the push is recorded on the referral row first (intent: sub, from, to), then
+ *   one Stripe update moves the next billing date one calendar month later (trial_end,
+ *   no proration) and stores the marker pushMarkerValue(from, to, now). A grant covering
+ *   the pushed month (from → to) keeps access computed from the ledger: Stripe bills
+ *   nothing for that month.
+ * - nothing: no eligible subscription and an exam-date cancel_at at or before the
+ *   period end (no next payment).
+ * - grant: the stacked grant from referralRewardPlan.
+ */
+async function giveReward(referral: ReferralLite, role: ReferralRole, row: GrantRow, profile: ProfileRow | null, ctx: Ctx): Promise<void> {
+  const { deps, now } = ctx;
+  const customerId = profile?.stripe_customer_id ?? null;
+  const subs = customerId ? await deps.stripe.listSubscriptions(customerId) : [];
+  const d = referralPushDecision(subs, deps.priceMap, referral.id);
+  const pushedGrant = (from: number, to: number): GrantRow => ({ ...row, starts_at: new Date(from * 1000), ends_at: new Date(to * 1000) });
+  if (d.kind === 'push' && d.already) {
+    await deps.db.recordReferralPush(referral.id, role, d.subscriptionId, new Date(d.from * 1000), new Date(d.trialEnd * 1000));
+    await deps.db.insertGrant(pushedGrant(d.from, d.trialEnd));
+    return;
+  }
+  const grants = await deps.db.listGrants(row.user_id);
+  if (grants.some((g) => g.stripe_ref === row.stripe_ref)) return;
+  if (d.kind === 'nothing') return;
+  if (d.kind === 'grant') {
+    await deps.db.insertGrant(row);
+    return;
+  }
+  await deps.db.recordReferralPush(referral.id, role, d.subscriptionId, new Date(d.from * 1000), new Date(d.trialEnd * 1000));
+  await deps.stripe.updateSubscription(d.subscriptionId, {
+    trial_end: d.trialEnd, proration_behavior: 'none',
+    metadata: { [referralPushKey(referral.id)]: pushMarkerValue(d.from, d.trialEnd, Math.floor(now.getTime() / 1000)) },
+  });
+  await deps.db.insertGrant(pushedGrant(d.from, d.trialEnd));
+}
+
+/**
+ * Takes back the reward of a referral whose charge was refunded or disputed (the
+ * link was found by reward_ref, or this run's own conversion was refused):
+ * - closes the link first ('converted', if still 'linked' and claimed by that charge),
+ *   so a retry of the paying event gives nothing again;
+ * - per person, looks for this referral's push marker on their subscriptions (their
+ *   customer's list, plus the one recorded on the row); the marker, not the row,
+ *   proves a push happened:
+ *   - no marker (plain grant, or a push intent whose Stripe call never applied): their
+ *     reward grant is revoked (never deleted);
+ *   - marker, and the pushed month has not started and moving back stays in the
+ *     future: the billing date moves back by exactly this push's length (to − from),
+ *     relative to the subscription's current trial_end / period end, so later pushes
+ *     stacked on top keep their month: their markers and grants move back by the same
+ *     length. The marker is cleared, the reward grant revoked, and any 0 € monthly grant
+ *     written after the push for a period inside its window (a trial invoice caused by
+ *     the push) is revoked too;
+ *   - marker, and the pushed month has started (now at or after from), or moving back
+ *     would land at or before now: the month is kept (grant and push untouched) and a
+ *     'referral_push_consumed' note is recorded;
+ *   - marker on a subscription no longer open: nothing to move back; the grant is revoked.
+ * - the row's push columns are cleared, except for a kept (consumed) push. Columns of
+ *   other referrals whose push was moved back are left as they were (the markers are
+ *   the reference).
+ * Returns the ids of the grants revoked here.
+ */
+async function revokeReferralReward(
+  referral: ReferralLite,
+  ctx: Ctx,
+  known?: { userId: string; grants: ExistingGrant[] },
+): Promise<string[]> {
+  const { deps, now } = ctx;
+  if (referral.status === 'linked' && referral.reward_ref) {
+    await deps.db.markReferralConverted(referral.id, referral.reward_ref, new Date(now.getTime()));
+  }
+  const nowSec = now.getTime() / 1000;
+  const key = referralPushKey(referral.id);
+  const revoked: string[] = [];
+  const revoke = async (g: ExistingGrant) => {
+    if (g.revoked_at !== null || revoked.includes(g.id)) return;
+    await revokeGrant(g, ctx);
+    revoked.push(g.id);
+  };
+  const people: [ReferralRole, string, string | null][] = [
+    ['referred', referral.referred_user_id, referral.referred_push_sub],
+    ['referrer', referral.referrer_user_id, referral.referrer_push_sub],
+  ];
+  for (const [role, userId, rowSub] of people) {
+    const grants = known && userId === known.userId ? known.grants : await deps.db.listGrants(userId);
+    const profile = await deps.db.getProfile(userId);
+    const subs = profile?.stripe_customer_id ? await deps.stripe.listSubscriptions(profile.stripe_customer_id) : [];
+    if (rowSub && !subs.some((s) => s.id === rowSub)) {
+      const s = await deps.stripe.getSubscription(rowSub);
+      if (s) subs.push(s);
+    }
+    const pushed = subs.find((s) => parsePushMarker(s.metadata?.[key]) !== null);
+    let kept = false;
+    if (pushed && OPEN_STATUSES.has(pushed.status)) {
+      const m = parsePushMarker(pushed.metadata[key])!;
+      const len = m.to - m.from;
+      const end = pushed.trial_end ?? pushed.current_period_end;
+      const target = typeof end === 'number' ? end - len : null;
+      if (nowSec >= m.from || target === null || target <= nowSec) {
+        kept = true;
+        ctx.notes.push({ kind: 'referral_push_consumed', details: {
+          referral: referral.id, role, subscription: pushed.id, from: new Date(m.from * 1000).toISOString(),
+        } });
+      } else {
+        const stacked = pushMarkers(pushed.metadata).filter((o) => o.referralId !== referral.id && o.from >= m.to);
+        const metadata: Record<string, string> = { [key]: '' };
+        for (const o of stacked) metadata[referralPushKey(o.referralId)] = pushMarkerValue(o.from - len, o.to - len, o.at);
+        await deps.stripe.updateSubscription(pushed.id, { trial_end: target, proration_behavior: 'none', metadata });
+        for (const o of stacked) {
+          const g = grants.find((x) => x.revoked_at === null && x.stripe_ref === referralGrantRef(o.referralId, userId));
+          if (g) await deps.db.updateGrant(g.id, { starts_at: new Date((o.from - len) * 1000), ends_at: new Date((o.to - len) * 1000) });
+        }
+        for (const g of grants) {
+          if (g.source === 'monthly' && (g.amount_cents ?? 0) === 0 && g.created_at && g.created_at.getTime() >= m.at * 1000 &&
+            g.starts_at.getTime() >= m.from * 1000 && g.ends_at !== null && g.ends_at.getTime() <= m.to * 1000) await revoke(g);
+        }
+      }
+    }
+    if (!kept) {
+      for (const g of grants) if (g.stripe_ref === referralGrantRef(referral.id, userId)) await revoke(g);
+      if (rowSub) await deps.db.clearReferralPush(referral.id, role);
+    }
+  }
+  return revoked;
 }
 
 async function safeEmail(ctx: Ctx, type: string, p: ProfileRow, tier: string): Promise<void> {

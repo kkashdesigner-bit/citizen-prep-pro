@@ -8,6 +8,17 @@ import {
   invoiceSubscriptionId,
   passStackEnd,
   type PriceMap,
+  REFERRAL_REFERRER_CAP,
+  MIN_REFERRAL_PAYMENT_CENTS,
+  paidBefore,
+  referralPushDecision,
+  referralPushKey,
+  insidePushWindow,
+  parsePushMarker,
+  pushMarkerValue,
+  referralGrantRef,
+  referralRewardPlan,
+  type ReferralLite,
   paidPeriodEnd,
   priceMapFromEnv,
   refundPlan,
@@ -364,4 +375,200 @@ Deno.test('paidPeriodEnd: latest effective period end of the given subscriptions
   is(iso(paidPeriodEnd([s('2027-01-20T00:00:00Z', '2027-03-01T00:00:00Z')], NOW)), '2027-01-20T00:00:00.000Z', 'later cancel_at is cut to the period end');
   is(paidPeriodEnd([s('2026-12-01T00:00:00Z')], NOW), null, 'past end');
   is(paidPeriodEnd([s(null)], NOW), null, 'no period');
+});
+
+// ── referralRewardPlan ───────────────────────────────────────────
+const REF: ReferralLite = {
+  id: 'ref1', referrer_user_id: 'rr', referred_user_id: 'uu', status: 'linked',
+  created_at: D('2026-12-15T00:00:00Z'), reward_ref: null,
+  referrer_push_sub: null, referrer_push_from: null, referrer_push_to: null,
+  referred_push_sub: null, referred_push_from: null, referred_push_to: null,
+};
+const g = (id: string, user: string, extra: Partial<ExistingGrant>): ExistingGrant => ({
+  id, user_id: user, level: 'complet', source: 'pass_3m', starts_at: D('2026-12-16T00:00:00Z'),
+  ends_at: D('2027-03-16T00:00:00Z'), revoked_at: null, stripe_ref: `ref_${id}`, amount_cents: 2999, ...extra,
+});
+const plan = (over: Partial<Parameters<typeof referralRewardPlan>[0]> = {}) => referralRewardPlan({
+  referral: REF, referredGrants: [], referrerGrants: [], referrerConverted: [], referredLifetime: false, referrerLifetime: false,
+  rewardRef: 'in_x', now: NOW, ...over,
+});
+const rows = (p: ReturnType<typeof referralRewardPlan>) =>
+  p.grants.map((r) => [r.user_id, r.level, r.source, iso(r.starts_at), iso(r.ends_at), r.amount_cents, r.stripe_ref]);
+
+Deno.test('referral reward: one complet month each, from now, amount 0, ref referral:<id>:<user>', () => {
+  is(REFERRAL_REFERRER_CAP, 6);
+  is(referralGrantRef('ref1', 'uu'), 'referral:ref1:uu');
+  const p = plan();
+  is(p.skip, null);
+  eq(rows(p), [
+    ['uu', 'complet', 'referral', iso(NOW), '2027-01-20T10:00:00.000Z', 0, 'referral:ref1:uu'],
+    ['rr', 'complet', 'referral', iso(NOW), '2027-01-20T10:00:00.000Z', 0, 'referral:ref1:rr'],
+  ]);
+});
+
+Deno.test('referral reward stacks after each person\'s latest live complet end (calendar month, clamped)', () => {
+  const p = plan({
+    referredGrants: [g('m', 'uu', { source: 'monthly', starts_at: NOW, ends_at: D('2027-01-31T10:00:00Z'), amount_cents: 1199 })],
+    referrerGrants: [
+      g('p', 'rr', { starts_at: D('2026-11-01T00:00:00Z'), ends_at: D('2027-02-10T00:00:00Z') }),
+      g('e', 'rr', { level: 'essentiel', ends_at: D('2027-09-01T00:00:00Z') }), // other level: ignored
+      g('x', 'rr', { ends_at: D('2027-08-01T00:00:00Z'), revoked_at: D('2026-12-01T00:00:00Z') }), // revoked: ignored
+    ],
+  });
+  eq(rows(p).map((r) => [r[0], r[3], r[4]]), [
+    ['uu', '2027-01-31T10:00:00.000Z', '2027-02-28T10:00:00.000Z'],
+    ['rr', '2027-02-10T00:00:00.000Z', '2027-03-10T00:00:00.000Z'],
+  ]);
+});
+
+Deno.test('referral reward: a replay computes the same rows (the reward grants themselves are not stacked on)', () => {
+  const first = plan();
+  const p = plan({
+    referredGrants: first.grants.filter((r) => r.user_id === 'uu').map((r, i) => g(`r${i}`, 'uu', { ...r, amount_cents: 0 })),
+    referrerGrants: first.grants.filter((r) => r.user_id === 'rr').map((r, i) => g(`s${i}`, 'rr', { ...r, amount_cents: 0 })),
+  });
+  eq(rows(p), rows(first));
+});
+
+Deno.test('referral reward: nothing unless the link is still linked', () => {
+  const p = plan({ referral: { ...REF, status: 'converted' } });
+  eq([p.skip, p.grants.length], ['not_linked', 0]);
+});
+
+Deno.test('referral reward: nothing for a user whose paid grant was recorded before the link', () => {
+  const before = D('2026-12-01T00:00:00Z');
+  const p = plan({ referredGrants: [g('old', 'uu', { created_at: before, starts_at: before, ends_at: D('2026-12-10T00:00:00Z'), revoked_at: before })] });
+  eq([p.skip, p.grants.length], ['already_paying', 0]);
+  const ok = plan({ referredGrants: [
+    g('trial', 'uu', { source: 'monthly', created_at: before, starts_at: before, amount_cents: 0 }),
+    g('leg0', 'uu', { source: 'legacy', created_at: before, starts_at: before, amount_cents: 0, stripe_ref: 'legacy-sub-uu' }),
+    g('new', 'uu', { created_at: D('2026-12-16T00:00:00Z'), starts_at: D('2026-12-16T00:00:00Z') }),
+  ] });
+  eq([ok.skip, ok.grants.length], [null, 2]);
+});
+
+Deno.test('paidBefore: compares created_at (when the payment was recorded), not starts_at', () => {
+  const link = D('2026-12-10T00:00:00Z');
+  // period started before the link, payment recorded after it
+  is(paidBefore([g('a', 'uu', { starts_at: D('2026-12-08T00:00:00Z'), created_at: D('2026-12-12T00:00:00Z') })], link, 'in_x'), false);
+  // bought before the link, stacked to start after it
+  is(paidBefore([g('b', 'uu', { starts_at: D('2026-12-20T00:00:00Z'), created_at: D('2026-12-01T00:00:00Z') })], link, 'in_x'), true);
+  // a paid legacy-price renewal counts (only amount 0 rows are ignored)
+  is(paidBefore([g('c', 'uu', { source: 'legacy', amount_cents: 1099, created_at: D('2026-12-01T00:00:00Z') })], link, 'in_x'), true);
+  // the current charge's own grant(s) never count (a retry recorded it earlier)
+  is(paidBefore([
+    g('d', 'uu', { stripe_ref: 'pi_1', created_at: D('2026-12-01T00:00:00Z') }),
+    g('e', 'uu', { stripe_ref: 'pi_1:abc', created_at: D('2026-12-01T00:00:00Z') }),
+  ], link, 'pi_1'), false);
+  is(paidBefore([g('f', 'uu', { stripe_ref: 'pi_10', created_at: D('2026-12-01T00:00:00Z') })], link, 'pi_1'), true, 'prefix without ":" is another charge');
+  // without created_at (not read), starts_at is used
+  is(paidBefore([g('h', 'uu', { starts_at: D('2026-12-01T00:00:00Z') })], link, 'in_x'), true);
+});
+
+Deno.test('referral reward: referrer cap counts converted referral rows rewarded with a live grant or a push', () => {
+  const conv = (ids: string[], push = false) => ids.map((id) => ({ ...REF, id, referred_user_id: `x_${id}`, status: 'converted',
+    referrer_push_sub: push ? 'sub_r' : null, referrer_push_from: push ? D('2027-01-01T00:00:00Z') : null }));
+  const others = (n: number, p = 'o') => Array.from({ length: n }, (_, i) => `${p}${i}`);
+  const grantsFor = (ids: string[]) => ids.map((id) => g(`f_${id}`, 'rr', { source: 'referral', amount_cents: 0, stripe_ref: referralGrantRef(id, 'rr') }));
+  const who = (p: ReturnType<typeof referralRewardPlan>) => p.grants.map((r) => r.user_id);
+  eq(who(plan({ referrerConverted: conv(others(5)), referrerGrants: grantsFor(others(5)) })), ['uu', 'rr'], 'at 5');
+  eq(who(plan({ referrerConverted: conv(others(6)), referrerGrants: grantsFor(others(6)) })), ['uu'], 'at 6');
+  eq(who(plan({ referrerConverted: [...conv(others(3)), ...conv(others(3, 'p'), true)], referrerGrants: grantsFor(others(3)) })), ['uu'],
+    'pushes count toward the cap');
+  const six = grantsFor(others(6)).map((x, i) => (i === 0 ? { ...x, revoked_at: D('2026-12-01T00:00:00Z') } : x));
+  eq(who(plan({ referrerConverted: conv(others(6)), referrerGrants: six })), ['uu', 'rr'], 'revoked grant, no push: not counted');
+  eq(who(plan({ referrerConverted: conv(others(6)), referrerGrants: grantsFor(others(5)) })), ['uu', 'rr'], 'converted with no reward (capped)');
+  // the referrer's own reward as a referred user is not a referral row of theirs
+  const ownReward = g('own', 'rr', { source: 'referral', amount_cents: 0, stripe_ref: referralGrantRef('mine', 'rr') });
+  eq(who(plan({ referrerConverted: conv(others(5)), referrerGrants: [...grantsFor(others(5)), ownReward] })), ['uu', 'rr'], 'own reward');
+  eq(who(plan({ referrerConverted: conv([...others(5), 'ref1']), referrerGrants: grantsFor([...others(5), 'ref1']) })), ['uu', 'rr'], 'this referral');
+});
+
+Deno.test('MIN_REFERRAL_PAYMENT_CENTS is the complet monthly price', () => {
+  is(MIN_REFERRAL_PAYMENT_CENTS, 1199);
+});
+
+// ── referralPushDecision ─────────────────────────────────────────
+const PMAP: PriceMap = { price_com_m: { level: 'complet', source: 'monthly' }, price_ess_m: { level: 'essentiel', source: 'monthly' },
+  prod_premium: { level: 'complet', source: 'legacy' } };
+const rsub = (extra: Record<string, unknown> = {}) => ({
+  id: 'sub_1', status: 'active', productId: 'prod_v2', priceId: 'price_com_m', created: 1, customerId: 'c', cancel_at: null,
+  cancel_at_period_end: false, current_period_start: unix('2026-12-20T10:00:00Z'), current_period_end: unix('2027-01-31T10:00:00Z'),
+  metadata: {} as Record<string, string>, ...extra,
+});
+
+Deno.test('push: a running complet monthly that will renew → trial_end = period end + 1 calendar month (clamped)', () => {
+  is(referralPushKey('ref1'), 'gocivique_referral_push_ref1');
+  eq(referralPushDecision([rsub()], PMAP, 'ref1'),
+    { kind: 'push', subscriptionId: 'sub_1', from: unix('2027-01-31T10:00:00Z'), trialEnd: unix('2027-02-28T10:00:00Z'), already: false });
+  eq(referralPushDecision([rsub({ status: 'trialing' })], PMAP, 'ref1').kind, 'push');
+  eq(referralPushDecision([rsub({ priceId: null, productId: 'prod_premium' })], PMAP, 'ref1').kind, 'push', 'legacy complet monthly');
+});
+
+Deno.test('push: already pushed for this referral → same push, marked already (from the metadata)', () => {
+  const s = rsub({ current_period_end: unix('2027-02-28T10:00:00Z'), metadata: {
+    gocivique_referral_push_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), unix('2026-12-20T10:00:00Z')) } });
+  eq(referralPushDecision([s], PMAP, 'ref1'),
+    { kind: 'push', subscriptionId: 'sub_1', from: unix('2027-01-31T10:00:00Z'), trialEnd: unix('2027-02-28T10:00:00Z'), already: true });
+});
+
+Deno.test('push: exam-date cancel_at at/before the period end → nothing; after it → push', () => {
+  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-31T10:00:00Z') })], PMAP, 'ref1').kind, 'nothing');
+  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-10T00:00:00Z') })], PMAP, 'ref1').kind, 'nothing');
+  eq(referralPushDecision([rsub({ cancel_at: unix('2027-03-10T00:00:00Z') })], PMAP, 'ref1').kind, 'push');
+});
+
+Deno.test('push: no running complet monthly that renews → grant', () => {
+  const k = (subs: ReturnType<typeof rsub>[]) => referralPushDecision(subs, PMAP, 'ref1').kind;
+  is(k([]), 'grant');
+  is(k([rsub({ cancel_at_period_end: true })]), 'grant');
+  is(k([rsub({ metadata: { gocivique_ends_with_period: '1' } })]), 'grant');
+  is(k([rsub({ status: 'past_due' })]), 'grant');
+  is(k([rsub({ status: 'canceled' })]), 'grant');
+  is(k([rsub({ priceId: 'price_ess_m' })]), 'grant', 'essentiel');
+  is(k([rsub({ current_period_end: null })]), 'grant');
+});
+
+Deno.test('referral reward: no grant for a lifetime owner (referrer or referred)', () => {
+  eq(plan({ referrerLifetime: true }).grants.map((r) => r.user_id), ['uu']);
+  eq(plan({ referredLifetime: true }).grants.map((r) => r.user_id), ['rr']);
+});
+
+Deno.test('push marker: value from:to:at, parsed back; malformed → null', () => {
+  is(pushMarkerValue(10, 20, 5), '10:20:5');
+  eq(parsePushMarker('10:20:5'), { from: 10, to: 20, at: 5 });
+  for (const bad of ['', '10', '10:20', 'a:b:c', '20:10:5', '10:20:5:6']) is(parsePushMarker(bad), null, bad);
+});
+
+Deno.test('insidePushWindow: a period inside any referral push window of the subscription', () => {
+  const meta = { gocivique_referral_push_a: pushMarkerValue(unix('2027-01-20T10:00:00Z'), unix('2027-02-20T10:00:00Z'), 1), other: 'x' };
+  is(insidePushWindow(meta, D('2027-01-20T10:00:00Z'), D('2027-02-20T10:00:00Z')), true);
+  is(insidePushWindow(meta, D('2027-01-25T00:00:00Z'), D('2027-02-01T00:00:00Z')), true);
+  is(insidePushWindow(meta, D('2027-01-20T10:00:00Z'), D('2027-02-21T00:00:00Z')), false);
+  is(insidePushWindow({}, D('2027-01-20T10:00:00Z'), D('2027-02-20T10:00:00Z')), false);
+});
+
+Deno.test('push: two subscriptions — an in-period cancel_at on one does not block an eligible one', () => {
+  const ending = rsub({ id: 'sub_a', cancel_at: unix('2027-01-10T00:00:00Z') });
+  const ok = rsub({ id: 'sub_b', current_period_end: unix('2027-01-05T00:00:00Z') });
+  const d = referralPushDecision([ending, ok], PMAP, 'ref1');
+  eq([d.kind, d.kind === 'push' ? d.subscriptionId : null], ['push', 'sub_b']);
+  eq(referralPushDecision([ending, rsub({ id: 'sub_c', cancel_at_period_end: true })], PMAP, 'ref1').kind, 'nothing');
+});
+
+Deno.test('push: two eligible subscriptions → the one with the latest current_period_end', () => {
+  const a = rsub({ id: 'sub_a', current_period_end: unix('2027-01-05T00:00:00Z') });
+  const b = rsub({ id: 'sub_b', current_period_end: unix('2027-01-25T00:00:00Z') });
+  for (const order of [[a, b], [b, a]]) {
+    const d = referralPushDecision(order, PMAP, 'ref1');
+    eq([d.kind, d.kind === 'push' ? d.subscriptionId : null], ['push', 'sub_b']);
+  }
+});
+
+Deno.test('push: this referral\'s marker is found on any subscription before choosing one', () => {
+  const pushed = rsub({ id: 'sub_old', status: 'trialing', current_period_end: unix('2027-02-28T10:00:00Z'),
+    metadata: { gocivique_referral_push_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), 1) } });
+  const other = rsub({ id: 'sub_new', current_period_end: unix('2027-06-01T00:00:00Z') });
+  const d = referralPushDecision([other, pushed], PMAP, 'ref1');
+  eq([d.kind, d.kind === 'push' ? [d.subscriptionId, d.already] : null], ['push', ['sub_old', true]]);
 });

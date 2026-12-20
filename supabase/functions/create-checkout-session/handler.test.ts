@@ -562,3 +562,13 @@ Deno.test('ledgerState boundaries: ends_at == now, future start, 30-day edge, st
     is(threw, true, String(amount_cents));
   }
 });
+
+Deno.test('ledgerState accepts referral grants (a free complet month from a referral)', () => {
+  const s = ledgerState(
+    { level: 'complet', access_until: iso(20), source: 'pass' },
+    [grant({ level: 'complet', source: 'referral', starts_at: iso(-10), ends_at: iso(20), amount_cents: 0 })],
+    NOW,
+  );
+  eq(s.activeBySource, [{ source: 'referral', level: 'complet' }]);
+  eq([s.grantsForUpgrade, s.paymentsLast30d, s.lastSubscriptionLevel], [[], [0], null]);
+});

@@ -342,3 +342,11 @@ Deno.test('lifetime credit is capped so lifetime costs at least 100', () => {
   if (d.kind !== 'payment') throw new Error(`expected payment, got ${d.kind}`);
   eq([d.amountCents, d.priceEnv, d.metadata.credit_cents], [100, undefined, '6899']);
 });
+
+Deno.test('a referral month alone is neither a subscription nor a pass: monthly and pass_3m are sold, extension is not', () => {
+  const ref = () => st({ level: 'complet', accessUntil: until, source: 'pass', activeBySource: [{ source: 'referral', level: 'complet' }] });
+  is(decideCheckout(ref(), { level: 'complet', offer: 'monthly' }).kind, 'subscription');
+  const pass = decideCheckout(ref(), { level: 'complet', offer: 'pass_3m' });
+  eq([pass.kind, pass.kind === 'payment' ? pass.metadata.cancel_monthly_at_period_end ?? null : 'x'], ['payment', null]);
+  eq(err(decideCheckout(ref(), { level: 'complet', offer: 'extension' })), [409, 'nothing_to_upgrade']);
+});

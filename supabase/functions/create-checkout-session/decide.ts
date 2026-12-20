@@ -22,7 +22,7 @@ import {
 } from '../_shared/pricing.ts';
 
 export type CheckoutOffer = Offer | 'upgrade_pass';
-export type GrantSource = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'legacy';
+export type GrantSource = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'legacy' | 'referral';
 
 export interface CheckoutState {
   userId: string;

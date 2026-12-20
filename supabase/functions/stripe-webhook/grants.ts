@@ -3,7 +3,7 @@
 // rows with INSERT ... ON CONFLICT (stripe_ref) DO NOTHING, so every stripe_ref
 // built here must be stable across retries of the same Stripe object.
 
-import { type Level, passEnd, passStart, type PassOffer } from '../_shared/pricing.ts';
+import { type Level, passEnd, passStart, type PassOffer, PRICE_CENTS } from '../_shared/pricing.ts';
 import type { SubscriptionLite } from './billing.ts';
 
 /** A Stripe subscription, reduced to what the webhook and the legacy sync read. */
@@ -14,10 +14,12 @@ export interface SubscriptionDetail extends SubscriptionLite {
   cancel_at_period_end: boolean;
   current_period_start: number | null;
   current_period_end: number | null;
+  /** Unix seconds; set while the subscription is in trial (absent when not read). */
+  trial_end?: number | null;
   metadata: Record<string, string>;
 }
 
-export type GrantSource = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'legacy';
+export type GrantSource = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'legacy' | 'referral';
 
 export interface GrantRow {
   user_id: string;
@@ -41,6 +43,10 @@ export interface ExistingGrant {
   ends_at: Date | null;
   revoked_at: Date | null;
   stripe_ref: string | null;
+  /** Amount paid for the grant (euro cents); absent when not read. */
+  amount_cents?: number;
+  /** When the row was written (the payment was recorded); absent when not read. */
+  created_at?: Date;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
@@ -419,4 +425,214 @@ export function refundPlan(grants: ExistingGrant[], paymentIntentId: string | nu
     }
   }
   return { matched, revoke: matched.filter((g) => g.revoked_at === null).map((g) => g.id), restore };
+}
+
+// ── referral reward ─────────────────────────────────────────────
+/** A public.referrals row (dates parsed). */
+export interface ReferralLite {
+  id: string;
+  referrer_user_id: string;
+  referred_user_id: string;
+  status: string;
+  created_at: Date;
+  reward_ref: string | null;
+  referrer_push_sub: string | null;
+  referrer_push_from: Date | null;
+  referrer_push_to: Date | null;
+  referred_push_sub: string | null;
+  referred_push_from: Date | null;
+  referred_push_to: Date | null;
+}
+
+export type ReferralRole = 'referrer' | 'referred';
+
+export const REFERRAL_REFERRER_CAP = 6;
+
+/**
+ * Smallest payment that earns the reward: the complet monthly price, compared with
+ * the amount actually charged after discounts (invoice amount_paid, checkout
+ * amount_total). A smaller payment neither earns it nor uses up the link.
+ */
+export const MIN_REFERRAL_PAYMENT_CENTS: number = PRICE_CENTS.complet.monthly;
+
+export const referralGrantRef = (referralId: string, userId: string): string => `referral:${referralId}:${userId}`;
+
+const PUSH_KEY_PREFIX = 'gocivique_referral_push_';
+
+/** Subscription metadata key marking the push made for this referral (value: pushMarkerValue). */
+export const referralPushKey = (referralId: string): string => `${PUSH_KEY_PREFIX}${referralId}`;
+
+/** A push marker: '<from>:<to>:<at>' (unix seconds: period end before the push, trial_end it set, when it was made). */
+export const pushMarkerValue = (from: number, to: number, at: number): string => `${from}:${to}:${at}`;
+
+export interface PushMarker { from: number; to: number; at: number }
+
+export function parsePushMarker(v: string | undefined | null): PushMarker | null {
+  const m = /^(\d+):(\d+):(\d+)$/.exec(v ?? '');
+  if (!m) return null;
+  const [from, to, at] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return to > from ? { from, to, at } : null;
+}
+
+/** Every referral push marker on a subscription's metadata. */
+export function pushMarkers(meta: Record<string, string> | null | undefined): ({ referralId: string } & PushMarker)[] {
+  const out: ({ referralId: string } & PushMarker)[] = [];
+  for (const [k, v] of Object.entries(meta ?? {})) {
+    if (!k.startsWith(PUSH_KEY_PREFIX)) continue;
+    const p = parsePushMarker(v);
+    if (p) out.push({ referralId: k.slice(PUSH_KEY_PREFIX.length), ...p });
+  }
+  return out;
+}
+
+/** True when [start, end] lies inside one of the subscription's referral push windows. */
+export function insidePushWindow(meta: Record<string, string> | null | undefined, start: Date, end: Date): boolean {
+  const s = start.getTime() / 1000, e = end.getTime() / 1000;
+  return pushMarkers(meta).some((p) => s >= p.from && e <= p.to);
+}
+
+/** Subscription metadata flag: the subscription ends with its current period (set by the webhook). */
+export const ENDS_WITH_PERIOD = 'gocivique_ends_with_period';
+
+export interface ReferralRewardPlan {
+  /** Why nothing is granted: the link is not 'linked', or the referred user paid before the link. */
+  skip: 'not_linked' | 'already_paying' | null;
+  /** The reward of each eligible person, as a grant row (the handler may give it as a push instead). */
+  grants: GrantRow[];
+}
+
+const isChargeRef = (ref: string | null, rewardRef: string): boolean =>
+  ref !== null && (ref === rewardRef || ref.startsWith(`${rewardRef}:`));
+
+/**
+ * True when the user already had a paid grant (amount_cents > 0) recorded before
+ * `since` (the link's created_at): they were a paying customer before being
+ * referred. Any amount above 0 counts, legacy renewals included (the legacy
+ * backfill rows have amount 0). The current charge's own grants (stripe_ref
+ * rewardRef or `${rewardRef}:*`) never count. Revoked rows count too (the payment
+ * happened). created_at is when the payment was recorded; starts_at is used only
+ * when created_at was not read.
+ */
+export function paidBefore(grants: ExistingGrant[], since: Date, rewardRef: string): boolean {
+  return grants.some((g) => (g.amount_cents ?? 0) > 0 && !isChargeRef(g.stripe_ref, rewardRef) &&
+    (g.created_at ?? g.starts_at).getTime() < since.getTime());
+}
+
+/** One complet calendar month (as an extension) starting at the later of now and the user's latest live complet end. */
+function referralGrant(userId: string, grants: ExistingGrant[], ref: string, now: Date): GrantRow {
+  // The reward grant itself is left out so a replay computes the same row.
+  const others = grants.filter((g) => g.stripe_ref !== ref);
+  const starts = passStart(now, sameLevelLatestEnd(others, 'complet', now));
+  return {
+    user_id: userId, level: 'complet', source: 'referral', starts_at: starts,
+    ends_at: passEnd(starts, 'extension'), amount_cents: 0, stripe_ref: ref,
+  };
+}
+
+/**
+ * Referrals that count toward the referrer's cap: the referrer's OTHER converted
+ * referral rows where the referrer was rewarded, by a live (not revoked) referrer
+ * grant or a recorded push. A converted referral that gave the referrer nothing
+ * (cap reached, lifetime owner, refunded) does not count.
+ */
+export function rewardedReferrals(referralId: string, referrerId: string, converted: ReferralLite[], referrerGrants: ExistingGrant[]): number {
+  return converted.filter((r) => r.id !== referralId && r.status === 'converted' && r.referrer_user_id === referrerId && (
+    r.referrer_push_sub !== null ||
+    referrerGrants.some((g) => g.revoked_at === null && g.stripe_ref === referralGrantRef(r.id, referrerId))
+  )).length;
+}
+
+/**
+ * The reward a referred user's qualifying paid charge earns (the webhook calls this
+ * only for a charge of at least MIN_REFERRAL_PAYMENT_CENTS; the ledger already holds
+ * that charge's grant).
+ * - Nothing unless the link is still 'linked' (a converted link was already rewarded).
+ * - Nothing when the referred user paid before the link (see paidBefore).
+ * - Otherwise one complet month each, as a grant stacked like an extension
+ *   (referralGrant), stripe_ref 'referral:<referral id>:<user id>' so a replay
+ *   writes nothing new:
+ *   - the referred user, unless a lifetime owner;
+ *   - the referrer, unless a lifetime owner or already rewarded for
+ *     REFERRAL_REFERRER_CAP referrals (rewardedReferrals).
+ */
+export function referralRewardPlan(input: {
+  referral: ReferralLite;
+  referredGrants: ExistingGrant[];
+  referrerGrants: ExistingGrant[];
+  /** The referrer's converted referral rows (as referrer). */
+  referrerConverted: ReferralLite[];
+  referredLifetime: boolean;
+  referrerLifetime: boolean;
+  /** The charge's ref: invoice id or payment_intent. */
+  rewardRef: string;
+  now: Date;
+}): ReferralRewardPlan {
+  const { referral, now } = input;
+  if (referral.status !== 'linked') return { skip: 'not_linked', grants: [] };
+  if (paidBefore(input.referredGrants, referral.created_at, input.rewardRef)) return { skip: 'already_paying', grants: [] };
+
+  const grants: GrantRow[] = [];
+  const referredRef = referralGrantRef(referral.id, referral.referred_user_id);
+  if (!input.referredLifetime) {
+    grants.push(referralGrant(referral.referred_user_id, input.referredGrants, referredRef, now));
+  }
+  const referrerRef = referralGrantRef(referral.id, referral.referrer_user_id);
+  const earned = rewardedReferrals(referral.id, referral.referrer_user_id, input.referrerConverted, input.referrerGrants);
+  if (!input.referrerLifetime && earned < REFERRAL_REFERRER_CAP) {
+    grants.push(referralGrant(referral.referrer_user_id, input.referrerGrants, referrerRef, now));
+  }
+  return { skip: null, grants };
+}
+
+export type ReferralPushDecision =
+  | { kind: 'push'; subscriptionId: string; from: number; trialEnd: number; already: boolean }
+  | { kind: 'nothing' }
+  | { kind: 'grant' };
+
+/**
+ * How one person receives the reward, from their Stripe subscriptions (pinned shape;
+ * current_period_end read by index.ts from the subscription or, in the clover shape,
+ * its first item):
+ * 1. This referral's push marker on ANY of them → that push again (already: true; a
+ *    replay or crash-retry makes no second Stripe update).
+ * 2. 'push': an eligible subscription = running (active / trialing), complet monthly
+ *    (v2 monthly or legacy complet price), will renew (not cancel_at_period_end, no
+ *    ENDS_WITH_PERIOD flag), known current_period_end, and no cancel_at at or before
+ *    that end. With several, the one with the latest current_period_end (the one the
+ *    person will keep paying longest; ties: first listed). Its next billing date
+ *    moves one calendar month later: trial_end = passEnd(current_period_end, 'extension').
+ *    An exam-date cancel_at after the period end does not stop the push: the
+ *    subscription still ends at cancel_at.
+ * 3. 'nothing': no eligible subscription, and a running complet monthly that would
+ *    renew carries a cancel_at at or before its current period end: there is no next
+ *    payment to move, so the person is owed nothing more.
+ * 4. 'grant': anything else (no subscription, pass holders, essentiel, past_due,
+ *    subscriptions ending with their period, unknown period end).
+ */
+export function referralPushDecision(subs: SubscriptionDetail[], map: PriceMap, referralId: string): ReferralPushDecision {
+  const key = referralPushKey(referralId);
+  for (const s of subs) {
+    const m = parsePushMarker(s.metadata?.[key]);
+    if (m) return { kind: 'push', subscriptionId: s.id, from: m.from, trialEnd: m.to, already: true };
+  }
+  let best: SubscriptionDetail | null = null;
+  let inPeriodCancel = false;
+  for (const s of subs) {
+    if (s.status !== 'active' && s.status !== 'trialing') continue;
+    const hit = lookupPrice(s.priceId, s.productId, map);
+    if (!hit || hit.level !== 'complet') continue;
+    if (s.cancel_at_period_end || s.metadata?.[ENDS_WITH_PERIOD] === '1') continue;
+    const end = s.current_period_end;
+    if (typeof end !== 'number') continue;
+    if (typeof s.cancel_at === 'number' && s.cancel_at <= end) {
+      inPeriodCancel = true;
+      continue;
+    }
+    if (!best || end > best.current_period_end!) best = s;
+  }
+  if (best) {
+    const from = best.current_period_end!;
+    return { kind: 'push', subscriptionId: best.id, from, trialEnd: passEnd(new Date(from * 1000), 'extension').getTime() / 1000, already: false };
+  }
+  return inPeriodCancel ? { kind: 'nothing' } : { kind: 'grant' };
 }

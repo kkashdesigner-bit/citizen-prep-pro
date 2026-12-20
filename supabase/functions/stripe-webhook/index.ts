@@ -2,7 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.14.0?target=deno';
 import { billingConfigFromEnv } from './billing.ts';
-import { type ExistingGrant, type GrantRow, priceMapFromEnv, type SubscriptionDetail } from './grants.ts';
+import { type ExistingGrant, type GrantRow, priceMapFromEnv, type ReferralLite, type SubscriptionDetail } from './grants.ts';
 import { handleStripeEvent, type ProfileRow, type WebhookDeps } from './handler.ts';
 import { type LegacySyncDeps, parseDryRun, runLegacySync } from './legacy_sync.ts';
 import { isServiceRoleRequest } from './shared.ts';
@@ -13,7 +13,7 @@ const PROFILE_COLUMNS =
 const productIdOf = (p: unknown): string | null =>
   typeof p === 'string' ? p : (p && typeof p === 'object' && 'id' in p ? String((p as { id: string }).id) : null);
 
-const GRANT_COLUMNS = 'id, user_id, level, source, starts_at, ends_at, revoked_at, stripe_ref';
+const GRANT_COLUMNS = 'id, user_id, level, source, starts_at, ends_at, revoked_at, stripe_ref, amount_cents, created_at';
 
 const toDate = (v: string, what: string): Date => {
   const d = new Date(v);
@@ -21,7 +21,10 @@ const toDate = (v: string, what: string): Date => {
   return d;
 };
 
-type GrantDbRow = { id: string; user_id: string; level: string; source: string; starts_at: string; ends_at: string | null; revoked_at: string | null; stripe_ref: string | null };
+type GrantDbRow = {
+  id: string; user_id: string; level: string; source: string; starts_at: string; ends_at: string | null;
+  revoked_at: string | null; stripe_ref: string | null; amount_cents: number | string | null; created_at: string;
+};
 const grantFromDb = (r: GrantDbRow): ExistingGrant => ({
   id: r.id,
   user_id: r.user_id,
@@ -31,6 +34,22 @@ const grantFromDb = (r: GrantDbRow): ExistingGrant => ({
   ends_at: r.ends_at === null ? null : toDate(r.ends_at, 'ends_at'),
   revoked_at: r.revoked_at === null ? null : toDate(r.revoked_at, 'revoked_at'),
   stripe_ref: r.stripe_ref,
+  amount_cents: Number(r.amount_cents ?? 0),
+  created_at: toDate(r.created_at, 'created_at'),
+});
+
+const REFERRAL_COLUMNS = 'id, referrer_user_id, referred_user_id, status, created_at, reward_ref, ' +
+  'referrer_push_sub, referrer_push_from, referrer_push_to, referred_push_sub, referred_push_from, referred_push_to';
+type PushDate = 'referrer_push_from' | 'referrer_push_to' | 'referred_push_from' | 'referred_push_to';
+type ReferralDbRow = Omit<ReferralLite, 'created_at' | PushDate> & { created_at: string } & Record<PushDate, string | null>;
+const optDate = (v: string | null, what: string): Date | null => (v === null ? null : toDate(v, what));
+const referralFromDb = (r: ReferralDbRow): ReferralLite => ({
+  ...r,
+  created_at: toDate(r.created_at, 'created_at'),
+  referrer_push_from: optDate(r.referrer_push_from, 'referrer_push_from'),
+  referrer_push_to: optDate(r.referrer_push_to, 'referrer_push_to'),
+  referred_push_from: optDate(r.referred_push_from, 'referred_push_from'),
+  referred_push_to: optDate(r.referred_push_to, 'referred_push_to'),
 });
 
 const grantToDb = (g: GrantRow) => ({
@@ -43,6 +62,10 @@ const grantToDb = (g: GrantRow) => ({
   stripe_ref: g.stripe_ref,
 });
 
+// Period fields: top-level in the pinned 2023-10-16 shape; on the subscription item in
+// the 2026-01-28.clover shape.
+type ItemPeriod = { current_period_start?: number | null; current_period_end?: number | null };
+const itemPeriod = (s: Stripe.Subscription): ItemPeriod => (s.items?.data?.[0] ?? {}) as unknown as ItemPeriod;
 const subscriptionDetail = (s: Stripe.Subscription): SubscriptionDetail => ({
   id: s.id,
   status: s.status,
@@ -52,10 +75,14 @@ const subscriptionDetail = (s: Stripe.Subscription): SubscriptionDetail => ({
   customerId: productIdOf(s.customer),
   cancel_at: s.cancel_at ?? null,
   cancel_at_period_end: s.cancel_at_period_end === true,
-  current_period_start: s.current_period_start ?? null,
-  current_period_end: s.current_period_end ?? null,
+  current_period_start: s.current_period_start ?? itemPeriod(s).current_period_start ?? null,
+  current_period_end: s.current_period_end ?? itemPeriod(s).current_period_end ?? null,
+  trial_end: s.trial_end ?? null,
   metadata: (s.metadata ?? {}) as Record<string, string>,
 });
+
+/** A value quoted for a PostgREST or() filter (Stripe ids are plain, quoting keeps it exact anyway). */
+const pgrstValue = (v: string) => `"${v.replace(/["\\]/g, (c) => `\\${c}`)}"`;
 
 /** Escape LIKE wildcards so ilike() is an exact, case-insensitive comparison. */
 const likeExact = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -89,8 +116,9 @@ serve(async (req) => {
       .select('id'), 'insertGrant') as { id: string }[] | null;
     return (rows?.length ?? 0) > 0;
   };
-  const updateGrant = async (id: string, patch: { ends_at?: Date; revoked_at?: Date | null }): Promise<void> => {
+  const updateGrant = async (id: string, patch: { starts_at?: Date; ends_at?: Date; revoked_at?: Date | null }): Promise<void> => {
     const body: Record<string, string | null> = {};
+    if (patch.starts_at) body.starts_at = patch.starts_at.toISOString();
     if (patch.ends_at) body.ends_at = patch.ends_at.toISOString();
     if (patch.revoked_at !== undefined) body.revoked_at = patch.revoked_at === null ? null : patch.revoked_at.toISOString();
     const rows = must(await supabase.from('access_grants').update(body).eq('id', id).select('id'), 'updateGrant') as { id: string }[];
@@ -192,6 +220,42 @@ serve(async (req) => {
       listGrants,
       insertGrant,
       updateGrant,
+      async getReferralForReferred(userId) {
+        const row = must(await supabase.from('referrals').select(REFERRAL_COLUMNS)
+          .eq('referred_user_id', userId).maybeSingle(), 'getReferralForReferred') as ReferralDbRow | null;
+        return row ? referralFromDb(row) : null;
+      },
+      async claimReferralReward(id, rewardRef) {
+        const rows = must(await supabase.from('referrals').update({ reward_ref: rewardRef })
+          .eq('id', id).eq('status', 'linked').or(`reward_ref.is.null,reward_ref.eq.${pgrstValue(rewardRef)}`)
+          .select('id'), 'claimReferralReward') as { id: string }[];
+        return (rows?.length ?? 0) === 1;
+      },
+      async markReferralConverted(id, rewardRef, at) {
+        const rows = must(await supabase.from('referrals').update({ status: 'converted', converted_at: at.toISOString() })
+          .eq('id', id).eq('status', 'linked').eq('reward_ref', rewardRef).select('id'), 'markReferralConverted') as { id: string }[];
+        return (rows?.length ?? 0) === 1;
+      },
+      async listConvertedReferralsAsReferrer(referrerId) {
+        return (must(await supabase.from('referrals').select(REFERRAL_COLUMNS)
+          .eq('referrer_user_id', referrerId).eq('status', 'converted'), 'listConvertedReferralsAsReferrer') as ReferralDbRow[])
+          .map(referralFromDb);
+      },
+      async recordReferralPush(id, role, subscriptionId, from, to) {
+        const rows = must(await supabase.from('referrals')
+          .update({ [`${role}_push_sub`]: subscriptionId, [`${role}_push_from`]: from.toISOString(), [`${role}_push_to`]: to.toISOString() })
+          .eq('id', id).select('id'), 'recordReferralPush') as { id: string }[];
+        if (!rows || rows.length !== 1) throw new Error(`recordReferralPush: ${rows?.length ?? 0} rows updated`);
+      },
+      async clearReferralPush(id, role) {
+        must(await supabase.from('referrals').update({ [`${role}_push_sub`]: null, [`${role}_push_from`]: null, [`${role}_push_to`]: null })
+          .eq('id', id), 'clearReferralPush');
+      },
+      async findReferralByRewardRef(refs) {
+        const rows = must(await supabase.from('referrals').select(REFERRAL_COLUMNS)
+          .in('reward_ref', refs).limit(1), 'findReferralByRewardRef') as ReferralDbRow[];
+        return rows && rows.length > 0 ? referralFromDb(rows[0]) : null;
+      },
     },
     stripe: {
       listSubscriptions,
@@ -229,6 +293,20 @@ serve(async (req) => {
         // Pinned 2023-10-16 PaymentIntent still carries `invoice`.
         const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
         return productIdOf((pi as unknown as { invoice?: unknown }).invoice ?? null);
+      },
+      async isFullyRefunded({ paymentIntentId, invoiceId }) {
+        // Pinned 2023-10-16 shapes: PaymentIntent.latest_charge, Invoice.charge.
+        let chargeId: string | null = null;
+        if (paymentIntentId) {
+          const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+          chargeId = productIdOf((pi as unknown as { latest_charge?: unknown }).latest_charge ?? null);
+        } else if (invoiceId) {
+          const inv = await stripe.invoices.retrieve(invoiceId);
+          chargeId = productIdOf((inv as unknown as { charge?: unknown }).charge ?? null);
+        }
+        if (!chargeId) return false;
+        const ch = await stripe.charges.retrieve(chargeId);
+        return ch.amount > 0 && ch.amount_refunded >= ch.amount;
       },
       async cancelSubscriptionNow(subscriptionId) {
         // Immediate cancel; prorate defaults to false, so no proration credit or refund.
