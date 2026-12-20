@@ -14,6 +14,8 @@ import SubscriptionGate from './SubscriptionGate';
 import SubscriptionLimitWall from './SubscriptionLimitWall';
 import PostQuizNudge from './PostQuizNudge';
 import TierMismatchPopup from './TierMismatchPopup';
+import TierInfoPopup from './TierInfoPopup';
+import { waitFor } from '@testing-library/react';
 
 const FORBIDDEN = [/vidéo/i, /video/i, /Fondateur/i, /anticipé/i, /(^|[^,\d])99\s*€/, /Rembours/i, /6 mois/i];
 const noForbidden = () => {
@@ -51,5 +53,14 @@ describe('paywall text', () => {
     expect(screen.getByText('mismatch.changePlan')).toBeInTheDocument();
     expect(screen.queryByText(/mismatch\.cta/)).toBeNull();
     noForbidden();
+  });
+
+  it('TierInfoPopup: free plan facts through i18n keys (classes 1–4)', async () => {
+    sessionStorage.clear();
+    render(<MemoryRouter><TierInfoPopup context="parcours" /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('tierinfo.sub.free.parcours')).toBeInTheDocument(), { timeout: 3000 });
+    expect(screen.getByText('tier.free.parcoursAllowed')).toBeInTheDocument();
+    expect(screen.getByText('tierinfo.included')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Classes 1 à 10|Forfait Gratuit|Inclus dans/);
   });
 });

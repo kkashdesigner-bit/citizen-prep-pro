@@ -79,7 +79,7 @@ export default function ParcoursPage() {
             navigate(`/parcours/classe/${clazz.id}`);
         } else if (tier === 'standard') {
             // Standard user can't skip courses — show friendly mismatch popup
-            setMismatchFeature('Accès libre entre les classes');
+            setMismatchFeature(t('pricing.feat.jumpClasses'));
             setShowMismatch(true);
         } else {
             // Free user hitting the wall at class 11+
@@ -283,7 +283,7 @@ export default function ParcoursPage() {
                 </div>
             </main >
 
-            <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} featureLabel="90 niveaux supplémentaires, 1 500+ questions, examens blancs, entraînement par catégories et suivi de progression" />
+            <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier={gateTier} featureLabel={t('gate.label.fullPath')} context="classes" />
             <TierMismatchPopup open={showMismatch} onOpenChange={setShowMismatch} userTier={tier} requiredTier="premium" featureLabel={mismatchFeature} />
             <TierInfoPopup context="parcours" onUpgrade={() => { tier === 'free' ? setShowGate(true) : setShowMismatch(true); }} />
         </div >

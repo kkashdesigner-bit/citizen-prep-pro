@@ -22,7 +22,7 @@ interface FocusCardProps {
 
 export default function FocusCard({ examHistory }: FocusCardProps) {
   const navigate = useNavigate();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const { isPremium } = useSubscription();
   const [showGate, setShowGate] = useState(false);
   const [gateLabel, setGateLabel] = useState('');
@@ -65,7 +65,7 @@ export default function FocusCard({ examHistory }: FocusCardProps) {
 
   const handlePractice = (mode: 'study' | 'training') => {
     if (!isPremium) {
-      setGateLabel(`Entraînement ciblé — ${catLabel}`);
+      setGateLabel(t('gate.label.targeted').replace('{label}', catLabel));
       setShowGate(true);
       return;
     }

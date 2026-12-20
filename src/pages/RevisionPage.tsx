@@ -1,3 +1,4 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SEOHead from '@/components/SEOHead';
@@ -25,6 +26,7 @@ export default function RevisionPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { isPremium } = useSubscription();
+  const { t } = useLanguage();
   const [showGate, setShowGate] = useState(false);
   const [mode, setMode] = useState<RevMode>('errors');
   const [mistakes, setMistakes] = useState<Record<string, number>>({});
@@ -160,7 +162,7 @@ export default function RevisionPage() {
         </main>
       </div>
 
-      <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier="premium" featureLabel="Révision ciblée par thème" context="revision" />
+      <SubscriptionGate open={showGate} onOpenChange={setShowGate} requiredTier="premium" featureLabel={t('gate.label.revisionByTheme')} context="revision" />
     </div>
   );
 }

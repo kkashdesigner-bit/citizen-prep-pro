@@ -26,119 +26,55 @@ interface TierContextContent {
   upgradeTier: 'standard' | 'premium';
 }
 
+/** i18n keys per tier and context. Items reuse the shared pricing keys. */
+const CONTENT_KEYS: Record<'free' | 'standard', Record<TierContext, { allowed: string[]; blocked: string[]; upgrade: string; upgradeTier: 'standard' | 'premium' }>> = {
+  free: {
+    parcours: {
+      allowed: ['tier.free.parcoursAllowed', 'pricing.feat.exam1', 'tierinfo.demoUnlimited'],
+      blocked: ['tier.free.parcoursBlocked', 'pricing.feat.catTraining', 'pricing.feat.translation'],
+      upgrade: 'tierinfo.upgrade.parcours', upgradeTier: 'standard',
+    },
+    exams: {
+      allowed: ['pricing.feat.exam1', 'tierinfo.demoUnlimited', 'tierinfo.detailedResults'],
+      blocked: ['tierinfo.unlimitedStandard', 'tierinfo.catPremium'],
+      upgrade: 'quiz.gate.feature.exam_limit', upgradeTier: 'standard',
+    },
+    courses: {
+      allowed: ['tier.free.coursesAllowed', 'tierinfo.flashQuiz', 'gate.free.sequential'],
+      blocked: ['tier.free.coursesBlocked', 'tierinfo.freeNavPremium', 'tierinfo.translationPremium'],
+      upgrade: 'tierinfo.upgrade.courses', upgradeTier: 'standard',
+    },
+  },
+  standard: {
+    parcours: {
+      allowed: ['settings.feat.fullPath', 'pricing.feat.unlimited', 'pricing.feat.training', 'pricing.feat.progress'],
+      blocked: ['tierinfo.freeNavPremium', 'tierinfo.translationPremium', 'tierinfo.catPremium'],
+      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+    },
+    exams: {
+      allowed: ['pricing.feat.unlimited', 'tierinfo.detailedResults', 'pricing.feat.progress'],
+      blocked: ['tierinfo.catPremium', 'tierinfo.translationPremium'],
+      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+    },
+    courses: {
+      allowed: ['tierinfo.allCourses', 'tierinfo.flashQuiz', 'gate.free.sequential', 'pricing.feat.lessons'],
+      blocked: ['tierinfo.freeNavPremium', 'tierinfo.translationPremium', 'tierinfo.catPremium'],
+      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+    },
+  },
+};
+
 function getContent(tier: SubscriptionTier, context: TierContext, t: (key: string) => string): TierContextContent | null {
   if (tier === 'premium' || tier === 'lifetime') return null; // Premium & lifetime see nothing
-
-  if (tier === 'free') {
-    switch (context) {
-      case 'parcours':
-        return {
-          title: 'Forfait Gratuit',
-          subtitle: 'Voici ce que vous pouvez faire dans le Parcours',
-          allowed: [
-            t('tier.free.parcoursAllowed'),
-            '1 examen blanc par jour',
-            'Démo gratuite illimitée',
-          ],
-          blocked: [
-            t('tier.free.parcoursBlocked'),
-            'Mode entraînement par catégorie',
-            'Traduction instantanée',
-          ],
-          upgradeLabel: 'Débloquer tout le parcours',
-          upgradeTier: 'standard',
-        };
-      case 'exams':
-        return {
-          title: 'Forfait Gratuit',
-          subtitle: 'Vos limites pour les examens blancs',
-          allowed: [
-            '1 examen blanc par jour',
-            'Démo gratuite illimitée (20 questions)',
-            'Résultats détaillés après chaque examen',
-          ],
-          blocked: [
-            'Examens illimités (Standard+)',
-            'Entraînement ciblé par catégorie (Premium)',
-          ],
-          upgradeLabel: 'Examens illimités',
-          upgradeTier: 'standard',
-        };
-      case 'courses':
-        return {
-          title: 'Forfait Gratuit',
-          subtitle: 'Vos limites pour les cours',
-          allowed: [
-            t('tier.free.coursesAllowed'),
-            'Flashcards et quiz intégrés',
-            'Progression séquentielle',
-          ],
-          blocked: [
-            t('tier.free.coursesBlocked'),
-            'Navigation libre entre les cours (Premium)',
-            'Traduction instantanée (Premium)',
-          ],
-          upgradeLabel: 'Débloquer tous les cours',
-          upgradeTier: 'standard',
-        };
-    }
-  }
-
-  // Standard tier
-  switch (context) {
-    case 'parcours':
-      return {
-        title: 'Forfait Standard',
-        subtitle: 'Voici vos avantages dans le Parcours',
-        allowed: [
-          '100 classes — parcours complet',
-          'Examens blancs illimités',
-          'Mode entraînement',
-          'Suivi de progression',
-        ],
-        blocked: [
-          'Accès libre entre les classes (Premium)',
-          'Traduction instantanée (Premium)',
-          'Entraînement ciblé par catégorie (Premium)',
-        ],
-        upgradeLabel: 'Passer au Premium',
-        upgradeTier: 'premium',
-      };
-    case 'exams':
-      return {
-        title: 'Forfait Standard',
-        subtitle: 'Vos avantages pour les examens',
-        allowed: [
-          'Examens blancs illimités',
-          'Résultats détaillés',
-          'Suivi de progression',
-        ],
-        blocked: [
-          'Entraînement ciblé par catégorie (Premium)',
-          'Traduction instantanée (Premium)',
-        ],
-        upgradeLabel: 'Passer au Premium',
-        upgradeTier: 'premium',
-      };
-    case 'courses':
-      return {
-        title: 'Forfait Standard',
-        subtitle: 'Vos avantages pour les cours',
-        allowed: [
-          'Accès aux 100 cours',
-          'Flashcards et quiz intégrés',
-          'Progression séquentielle complète',
-          'Accès aux leçons',
-        ],
-        blocked: [
-          'Navigation libre entre les cours (Premium)',
-          'Traduction instantanée (Premium)',
-          'Entraînement ciblé par catégorie (Premium)',
-        ],
-        upgradeLabel: 'Passer au Premium',
-        upgradeTier: 'premium',
-      };
-  }
+  const keys = CONTENT_KEYS[tier][context];
+  return {
+    title: t(`tierinfo.title.${tier}`),
+    subtitle: t(`tierinfo.sub.${tier}.${context}`),
+    allowed: keys.allowed.map(t),
+    blocked: keys.blocked.map(t),
+    upgradeLabel: t(keys.upgrade),
+    upgradeTier: keys.upgradeTier,
+  };
 }
 
 const CONTEXT_ICONS: Record<TierContext, React.ElementType> = {
@@ -205,7 +141,7 @@ export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps
         <button
           onClick={handleClose}
           className="absolute top-3 right-3 z-50 h-7 w-7 rounded-full bg-slate-100/80 hover:bg-slate-200 flex items-center justify-center text-slate-400 transition-colors"
-          aria-label="Fermer"
+          aria-label={t('common.close')}
         >
           <XIcon className="w-3.5 h-3.5" />
         </button>
@@ -234,7 +170,7 @@ export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps
           {/* Allowed */}
           <div>
             <h4 className="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" /> Inclus dans votre forfait
+              <Check className="w-3.5 h-3.5" /> {t('tierinfo.included')}
             </h4>
             <ul className="space-y-2">
               {content.allowed.map((item, i) => (
@@ -249,7 +185,7 @@ export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps
           {/* Blocked */}
           <div>
             <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5" /> Non inclus
+              <Lock className="w-3.5 h-3.5" /> {t('tierinfo.notIncluded')}
             </h4>
             <ul className="space-y-2">
               {content.blocked.map((item, i) => (
@@ -277,7 +213,7 @@ export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps
             onClick={handleClose}
             className="w-full text-center text-xs text-slate-400 hover:text-slate-600 transition-colors py-1"
           >
-            J'ai compris, continuer
+            {t('tierinfo.gotIt')}
           </button>
         </div>
       </DialogContent>

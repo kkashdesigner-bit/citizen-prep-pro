@@ -1,3 +1,4 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SEOHead from '@/components/SEOHead';
@@ -643,6 +644,7 @@ function CourseDetail({ classId, onBack }: { classId: string; onBack: () => void
 export default function CoursesPage() {
   const { loading: authLoading } = useAuth();
   const { tier, loading: tierLoading } = useSubscription();
+  const { t } = useLanguage();
   const { classes, progress, questionCounts, loading: parcoursLoading } = useParcours();
 
   const [search, setSearch] = useState('');
@@ -960,9 +962,9 @@ export default function CoursesPage() {
 
       {showGate && (
         <SubscriptionGate open={showGate} onOpenChange={setShowGate}
-          requiredTier="standard" featureLabel="Accès à tous les cours" />
+          requiredTier="standard" featureLabel={t('gate.label.allCourses')} context="classes" />
       )}
-      <TierMismatchPopup open={showMismatch} onOpenChange={setShowMismatch} userTier={tier} requiredTier="premium" featureLabel="Accès libre entre les cours" />
+      <TierMismatchPopup open={showMismatch} onOpenChange={setShowMismatch} userTier={tier} requiredTier="premium" featureLabel={t('pricing.feat.jumpClasses')} />
       <TierInfoPopup context="courses" onUpgrade={() => { tier === 'free' ? setShowGate(true) : setShowMismatch(true); }} />
     </div>
   );

@@ -38,7 +38,7 @@ export default function DomainCards({ categoryProgress, isPremium, onGate, level
       navigate(`/quiz?mode=training&category=${key}&level=${level}`);
     } else {
       const label = CATEGORY_LABELS[language]?.[key] || key;
-      setGateLabel(`Entraînement ciblé — ${label}`);
+      setGateLabel(t('gate.label.targeted').replace('{label}', label));
       if (onGate) {
         onGate('premium');
       } else {
