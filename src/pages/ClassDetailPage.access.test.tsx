@@ -12,8 +12,8 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' }, loadin
 vi.mock('@/hooks/useParcours', () => ({ useParcours: () => mockParcours }));
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k, language: 'fr' }) }));
 vi.mock('@/components/SubscriptionGate', () => ({
-  default: ({ open, onOpenChange }: any) => (open ? (
-    <div data-testid="gate"><button onClick={() => onOpenChange(false)}>close-gate</button></div>
+  default: ({ open, onOpenChange, requiredTier }: any) => (open ? (
+    <div data-testid="gate">{requiredTier}<button onClick={() => onOpenChange(false)}>close-gate</button></div>
   ) : null),
 }));
 
@@ -52,7 +52,7 @@ describe('ClassDetailPage access', () => {
 
   it('free + locked class → gate only: lesson never requested nor shown', async () => {
     renderAt(C2);
-    expect(await screen.findByTestId('gate')).toBeInTheDocument();
+    expect(await screen.findByTestId('gate')).toHaveTextContent('standard');
     expect(useClassDetailMock.mock.calls.every(([id]) => !id)).toBe(true);
     expect(screen.queryByText(/LESSON BODY/)).toBeNull();
   });
@@ -70,10 +70,12 @@ describe('ClassDetailPage access', () => {
     expect(useClassDetailMock.mock.calls.every(([id]) => !id)).toBe(true);
   });
 
-  it('standard + class 2 with class 1 not done → gate (page order kept)', async () => {
+  it('standard + class 2 with class 1 not done → Premium gate (free navigation), page order kept', async () => {
     mockTier = 'standard';
     renderAt(C2);
-    expect(await screen.findByTestId('gate')).toBeInTheDocument();
+    // The Standard paywall hides itself for Standard users, so a denied
+    // Standard user must be offered Premium (free navigation between classes).
+    expect(await screen.findByTestId('gate')).toHaveTextContent('premium');
     expect(screen.queryByText(/LESSON BODY/)).toBeNull();
   });
 

@@ -113,7 +113,7 @@ export default function ClassDetailPage() {
                 <SubscriptionGate
                     open
                     onOpenChange={(open) => { if (!open) navigate('/parcours'); }}
-                    requiredTier="standard"
+                    requiredTier={tier === 'standard' ? 'premium' : 'standard'}
                     featureLabel={label}
                     context="classes"
                 />

@@ -58,7 +58,9 @@ export function decideQuizAccess(i: QuizAccessInput): QuizAccess {
     const open = i.tier === 'standard'
       ? known
       : isClassIdUnlocked(i.tier, i.classId, i.classes, i.progress);
-    if (!open) return deny('standard', 'classes');
+    // A Standard user is offered Premium: the Standard paywall hides itself
+    // for users who already have Standard.
+    if (!open) return deny(i.tier === 'standard' ? 'premium' : 'standard', 'classes');
     if (i.tier === 'free' && i.mode === 'exam' && i.examsTakenToday >= 1) return deny('standard', 'exam_limit');
     return ALLOWED;
   }

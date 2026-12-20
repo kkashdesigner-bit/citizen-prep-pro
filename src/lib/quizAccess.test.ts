@@ -82,8 +82,8 @@ describe('decideQuizAccess — standard tier', () => {
     expect(allowed({ tier: 'standard', mode: 'revision' })).toBe(true);
   });
 
-  it('a class that does not exist is denied', () => {
-    expect(allowed({ tier: 'standard', mode: 'training', classId: 'ffffffff-ffff-ffff-ffff-ffffffffffff' })).toBe(false);
+  it('a class that does not exist is denied (Premium gate: the Standard one hides for Standard users)', () => {
+    expect(denial({ tier: 'standard', mode: 'training', classId: 'ffffffff-ffff-ffff-ffff-ffffffffffff' })).toEqual({ tier: 'premium', context: 'classes' });
     expect(allowed({ tier: 'standard', mode: 'training', classId: '480' })).toBe(false);
   });
 
