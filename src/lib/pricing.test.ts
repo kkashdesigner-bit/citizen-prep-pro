@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PRICES, formatEur, perMonthCents } from './pricing';
+import * as pricing from './pricing';
+import { PRICES, SOLD, formatEur } from './pricing';
 
 describe('pricing', () => {
   it('formats euros the French way', () => {
@@ -10,18 +11,19 @@ describe('pricing', () => {
     expect(formatEur(2999, 'xx')).toBe('29,99 €');
   });
 
-  it('computes per-month equivalents for passes only', () => {
-    expect(perMonthCents('pass_3m', 'complet')).toBe(1000);
-    expect(perMonthCents('pass_exam', 'complet')).toBe(750);
-    expect(perMonthCents('pass_exam', 'essentiel')).toBe(500);
-    expect(perMonthCents('monthly', 'complet')).toBeNull();
-    expect(perMonthCents('lifetime', 'complet')).toBeNull();
+  it('sells exactly the four Complet offers, at the agreed prices (cents)', () => {
+    expect(SOLD).toEqual({ monthly: 1199, pass_3m: 2999, extension: 999, lifetime: 6999 });
+    expect(Object.keys(SOLD).sort()).toEqual(['extension', 'lifetime', 'monthly', 'pass_3m']);
+  });
+
+  it('no longer exports the per-month helper', () => {
+    expect((pricing as any).perMonthCents).toBeUndefined();
   });
 
   it('has the agreed price table', () => {
     expect(PRICES).toEqual({
-      essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 699 },
-      complet: { monthly: 1199, pass_3m: 2999, pass_exam: 4499, extension: 999, lifetime: 6999 },
+      essentiel: { monthly: 799, pass_3m: 1999, extension: 699 },
+      complet: { monthly: 1199, pass_3m: 2999, extension: 999, lifetime: 6999 },
     });
   });
 

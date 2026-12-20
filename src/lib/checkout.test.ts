@@ -69,6 +69,12 @@ describe('pending checkout', () => {
     localStorage.setItem(PENDING_CHECKOUT_KEY, '{bad');
     expect(getPendingCheckout()).toBeNull();
   });
+
+  it('drops a stored pass_exam intent (no longer sold) instead of resuming it', () => {
+    localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ level: 'complet', offer: 'pass_exam', at: Date.now() }));
+    expect(getPendingCheckout()).toBeNull();
+    expect(localStorage.getItem(PENDING_CHECKOUT_KEY)).toBeNull();
+  });
 });
 
 describe('startCheckout', () => {
@@ -106,7 +112,7 @@ describe('startCheckout', () => {
 
   it('a pass or subscription holder is left to the server (passes can be extended)', async () => {
     access = { level: 'essentiel', access_until: '2027-03-01T00:00:00Z' };
-    expect(await startCheckout({ level: 'complet', offer: 'pass_exam' }, { id: 'u1' })).toBe('redirected');
+    expect(await startCheckout({ level: 'complet', offer: 'pass_3m' }, { id: 'u1' })).toBe('redirected');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -183,14 +189,23 @@ describe('readPendingPurchase', () => {
   });
 
   it('older "level:offer" and bare forms (before unknown)', () => {
-    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'essentiel:pass_exam');
-    expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: 'pass_exam', before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'essentiel:pass_3m');
+    expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: 'pass_3m', before: undefined });
     localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'lifetime');
     expect(readPendingPurchase()).toEqual({ level: 'complet', offer: 'lifetime', before: undefined });
     localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'premium');
     expect(readPendingPurchase()).toEqual({ level: 'complet', offer: null, before: undefined });
     localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'standard');
     expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: null, before: undefined });
+  });
+
+  it('an old pass_exam marker does not crash: level kept, offer unknown', () => {
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'essentiel:pass_exam');
+    expect(readPendingPurchase()).toEqual({ level: 'essentiel', offer: null, before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, 'pass_exam');
+    expect(readPendingPurchase()).toEqual({ level: null, offer: null, before: undefined });
+    localStorage.setItem(PENDING_SUBSCRIPTION_KEY, JSON.stringify({ level: 'complet', offer: 'pass_exam', before: null }));
+    expect(readPendingPurchase()).toEqual({ level: 'complet', offer: null, before: null });
   });
 
   it('garbage is still a marker, with nothing known', () => {

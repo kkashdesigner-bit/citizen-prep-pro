@@ -12,7 +12,7 @@ vi.mock('@/hooks/useSubscription', () => ({
 vi.mock('@/hooks/usePlanCheckout', () => ({ usePlanCheckout: () => ({ busyOffer: null, choose: vi.fn() }) }));
 vi.mock('@/lib/analytics', () => ({ track: vi.fn() }));
 vi.mock('@/components/AnimatedSection', () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-const PROFILE = { exam_date: '2027-05-10' }; // 120 days → pass until the exam
+const PROFILE = { exam_date: '2027-05-10' }; // 120 days → 3-month pass
 vi.mock('@/hooks/useUserProfile', () => ({ useUserProfile: () => ({ profile: PROFILE, loading: false }) }));
 
 import PricingSection from './PricingSection';
@@ -27,7 +27,7 @@ describe('PricingSection', () => {
 
   it('signed in: recommends the offer for the profile exam date', () => {
     render(<MemoryRouter><PricingSection /></MemoryRouter>);
-    expect(within(screen.getByTestId('plan-pass_exam')).getByText('pricing.badge.recommended')).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-pass_3m')).getByText('pricing.badge.recommended')).toBeInTheDocument();
   });
 
   it('signed out: no exam date, "most chosen" on the 3-month card', () => {

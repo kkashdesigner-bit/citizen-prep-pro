@@ -14,12 +14,16 @@ import type { Level } from '@/lib/pricing';
 // Billing sync for exam-date changes lives with the exam-date save helper.
 export { syncExamDate } from '@/lib/examDate';
 
-export type CheckoutOffer = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'upgrade_pass';
+/**
+ * Offers that can be sent to Stripe. The former 'pass_exam' is no longer sold:
+ * an old stored marker or pending intent naming it reads as an unknown offer.
+ */
+export type CheckoutOffer = 'monthly' | 'pass_3m' | 'extension' | 'lifetime' | 'upgrade_pass';
 
 /** What the user chose to buy. Lifetime is always Complet. */
 export type CheckoutSelection = { level?: Level; offer: CheckoutOffer };
 
-const OFFERS: readonly CheckoutOffer[] = ['monthly', 'pass_3m', 'pass_exam', 'extension', 'lifetime', 'upgrade_pass'];
+const OFFERS: readonly CheckoutOffer[] = ['monthly', 'pass_3m', 'extension', 'lifetime', 'upgrade_pass'];
 const LEVELS: readonly Level[] = ['essentiel', 'complet'];
 
 /** localStorage key holding what a logged-out user wanted to buy (+ timestamp). */

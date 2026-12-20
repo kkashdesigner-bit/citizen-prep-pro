@@ -91,17 +91,26 @@ describe('SubscriptionSuccess', () => {
 
   it('access becomes paid via get_my_access: welcome with level, tracked once, refresh, one email', async () => {
     mockUser = USER;
-    localStorage.setItem('pending_subscription_tier', 'essentiel:pass_exam');
+    localStorage.setItem('pending_subscription_tier', 'essentiel:pass_3m');
     accessSequence = [{ level: 'free', access_until: null }, { level: 'essentiel', access_until: '2027-06-01T00:00:00Z' }];
     renderPage();
     expect(await screen.findByText('subsuccess.welcomeAboard')).toBeInTheDocument();
     expect(screen.getByText('subsuccess.levelActive')).toBeInTheDocument();
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
     expect(trackMock).toHaveBeenCalledTimes(1);
-    expect(trackMock).toHaveBeenCalledWith('purchase_completed', { level: 'essentiel', offer: 'pass_exam' });
+    expect(trackMock).toHaveBeenCalledWith('purchase_completed', { level: 'essentiel', offer: 'pass_3m' });
     expect(refreshMock).toHaveBeenCalled();
     expect(toastSuccess).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('pending_subscription_tier')).toBeNull();
+  });
+
+  it('an old pass_exam marker still celebrates the purchase (offer unknown, not tracked)', async () => {
+    mockUser = USER;
+    localStorage.setItem('pending_subscription_tier', 'complet:pass_exam');
+    accessSequence = [{ level: 'free', access_until: null }, { level: 'complet', access_until: '2027-06-01T00:00:00Z' }];
+    renderPage();
+    expect(await screen.findByText('subsuccess.welcomeAboard')).toBeInTheDocument();
+    expect(trackMock).toHaveBeenCalledWith('purchase_completed', { level: 'complet' });
   });
 
   it('never writes anything to the database', async () => {
@@ -226,7 +235,7 @@ describe('SubscriptionSuccess', () => {
 
   it('a reload after confirmation does not track again', async () => {
     mockUser = USER;
-    marker({ level: 'essentiel', offer: 'pass_exam', before: null });
+    marker({ level: 'essentiel', offer: 'pass_3m', before: null });
     accessSequence = [{ level: 'essentiel', access_until: NEW }];
     const { unmount } = renderPage();
     await screen.findByText('subsuccess.welcomeAboard');

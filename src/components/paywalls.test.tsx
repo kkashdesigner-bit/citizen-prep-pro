@@ -42,7 +42,7 @@ describe('paywall text', () => {
     expect(screen.getByText('gate.ctx.examLimit')).toBeInTheDocument();
     expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
     expect(screen.getAllByText(/^29,99\s*€$/).length).toBe(1);
-    expect(screen.getAllByText(/^44,99\s*€$/).length).toBe(1);
+    expect(screen.queryByText(/^44,99\s*€$/)).toBeNull();
     expect(screen.getByText('pricing.lifetime.banner')).toBeInTheDocument();
     expect(screen.getByRole('switch')).toBeInTheDocument();
     expect(screen.queryByText(/Débloquez/)).toBeNull();

@@ -15,11 +15,8 @@ describe('recommendedOffer', () => {
   it('35 days → pass_3m', () => {
     expect(recommendedOffer(plus(35), TODAY)).toBe('pass_3m');
   });
-  it('84 days → pass_3m', () => {
-    expect(recommendedOffer(plus(84), TODAY)).toBe('pass_3m');
-  });
-  it('85 days → pass_exam', () => {
-    expect(recommendedOffer(plus(85), TODAY)).toBe('pass_exam');
+  it('200 days → pass_3m', () => {
+    expect(recommendedOffer(plus(200), TODAY)).toBe('pass_3m');
   });
   it('today itself (0 days) → monthly', () => {
     expect(recommendedOffer(plus(0), TODAY)).toBe('monthly');
@@ -31,7 +28,7 @@ describe('recommendedOffer', () => {
     expect(recommendedOffer('not-a-date', TODAY)).toBe('pass_3m');
     expect(recommendedOffer('2027-02-31', TODAY)).toBe('pass_3m');
   });
-  it('past date → pass_3m', () => {
+  it('past date (yesterday) → pass_3m', () => {
     expect(recommendedOffer(plus(-1), TODAY)).toBe('pass_3m');
   });
   it('Paris midnight: a UTC instant already on the next day in Paris counts from that day', () => {

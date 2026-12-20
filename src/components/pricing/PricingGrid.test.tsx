@@ -43,18 +43,18 @@ describe('PricingGrid', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows the three Complet cards by default', () => {
+  it('shows the two Complet cards by default (no pass until the exam)', () => {
     render(<PricingGrid onSelect={() => {}} />);
     expect(priceText('monthly')).toBe('11,99 €');
     expect(priceText('pass_3m')).toBe('29,99 €');
-    expect(priceText('pass_exam')).toBe('44,99 €');
+    expect(screen.queryByTestId('plan-pass_exam')).toBeNull();
+    expect(screen.queryByText('44,99 €')).toBeNull();
     expect(within(screen.getByTestId('plan-pass_3m')).getByText('Le plus choisi')).toBeInTheDocument();
     const monthly = within(screen.getByTestId('plan-monthly'));
     expect(monthly.getByText("S'arrête automatiquement après votre examen")).toBeInTheDocument();
     expect(monthly.getByText('Essai gratuit 3 jours')).toBeInTheDocument();
     expect(screen.getAllByText('Essai gratuit 3 jours')).toHaveLength(1);
-    expect(within(screen.getByTestId('plan-pass_3m')).getByText('≈ 10,00 €/mois')).toBeInTheDocument();
-    expect(within(screen.getByTestId('plan-pass_exam')).getByText('≈ 7,50 €/mois')).toBeInTheDocument();
+    expect(screen.queryByText(/€\/mois/)).toBeNull();
   });
 
   it('the switch swaps to the Essentiel prices', () => {
@@ -63,9 +63,7 @@ describe('PricingGrid', () => {
     fireEvent.click(screen.getByRole('switch'));
     expect(priceText('monthly')).toBe('7,99 €');
     expect(priceText('pass_3m')).toBe('19,99 €');
-    expect(priceText('pass_exam')).toBe('29,99 €');
-    expect(screen.getByText('≈ 6,66 €/mois')).toBeInTheDocument();
-    expect(screen.getByText('≈ 5,00 €/mois')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-pass_exam')).toBeNull();
   });
 
   it('the lifetime banner shows 69,99 € and selects Complet lifetime', () => {
@@ -136,7 +134,7 @@ describe('PricingGrid: plan recommended from the exam date', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  const highlighted = () => ['monthly', 'pass_3m', 'pass_exam'].filter((o) =>
+  const highlighted = () => ['monthly', 'pass_3m'].filter((o) =>
     String(screen.getByTestId(`plan-${o}`).className).includes('border-2'));
 
   it('6 weeks away → the 3-month card is recommended, with the exam date', () => {
@@ -154,10 +152,10 @@ describe('PricingGrid: plan recommended from the exam date', () => {
     expect(highlighted()).toEqual(['monthly']);
   });
 
-  it('120 days away → the pass until the exam is recommended', () => {
+  it('120 days away → the 3-month card is recommended', () => {
     render(<PricingGrid onSelect={() => {}} examDate="2027-05-10" />);
-    expect(within(screen.getByTestId('plan-pass_exam')).getByText('Recommandé pour votre examen du 10 mai 2027')).toBeInTheDocument();
-    expect(highlighted()).toEqual(['pass_exam']);
+    expect(within(screen.getByTestId('plan-pass_3m')).getByText('Recommandé pour votre examen du 10 mai 2027')).toBeInTheDocument();
+    expect(highlighted()).toEqual(['pass_3m']);
   });
 
   it('no date → "Le plus choisi" on the 3-month card, nothing recommended', () => {
@@ -177,8 +175,8 @@ describe('PricingGrid: plan recommended from the exam date', () => {
     render(<PricingGrid onSelect={() => {}} examDate="2027-01-30" />);
     fireEvent.click(within(screen.getByTestId('plan-monthly')).getByRole('button'));
     expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'monthly', recommended: 'yes' });
-    fireEvent.click(within(screen.getByTestId('plan-pass_exam')).getByRole('button'));
-    expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'pass_exam', recommended: 'no' });
+    fireEvent.click(within(screen.getByTestId('plan-pass_3m')).getByRole('button'));
+    expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'pass_3m', recommended: 'no' });
     fireEvent.click(screen.getByTestId('plan-lifetime'));
     expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'lifetime', recommended: 'no' });
   });

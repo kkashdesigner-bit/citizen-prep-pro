@@ -7,8 +7,8 @@ import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
-import { PRICES, formatEur, formatLongDate, perMonthCents, type Level, type Offer } from '@/lib/pricing';
-import { daysUntilExam, recommendedOffer } from '@/lib/recommend';
+import { PRICES, formatEur, formatLongDate, type Level, type Offer } from '@/lib/pricing';
+import { daysUntilExam, recommendedOffer, type RecommendedOffer } from '@/lib/recommend';
 import { levelLabel } from '@/lib/subscriptionTiers';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
@@ -17,8 +17,7 @@ import ConsentNotice from '@/components/pricing/ConsentNotice';
 
 export type PlanSelection = { level: Level; offer: Offer };
 
-type CardOffer = 'monthly' | 'pass_3m' | 'pass_exam';
-const CARD_OFFERS: CardOffer[] = ['monthly', 'pass_3m', 'pass_exam'];
+const CARD_OFFERS: RecommendedOffer[] = ['monthly', 'pass_3m'];
 
 /** What each level includes (i18n keys of features that exist today). */
 export const LEVEL_FEATURES: Record<Level, string[]> = {
@@ -42,7 +41,7 @@ interface PricingGridProps {
 }
 
 /**
- * Pricing v2 offer grid: Mensuel / Pass 3 mois / Jusqu'à l'examen for the
+ * Pricing v2 offer grid: Mensuel / Pass 3 mois for the
  * chosen level (Complet by default, Essentiel through the switch), plus the
  * lifetime banner. Display prices only — Stripe holds the real ones.
  */
@@ -124,10 +123,9 @@ export default function PricingGrid({
 
       <ConsentNotice className="text-center text-slate-500" />
 
-      <div className={cn('grid gap-4 pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3')}>
+      <div className={cn('grid gap-4 pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2')}>
         {CARD_OFFERS.map((offer) => {
           const highlighted = offer === highlight;
-          const perMonth = perMonthCents(offer, shownLevel);
           return (
             <Card
               key={offer}
@@ -160,13 +158,7 @@ export default function PricingGrid({
                     </p>
                   </>
                 ) : (
-                  <>
-                    {perMonth !== null && (
-                      <p className="font-semibold text-slate-700">{t('pricing.perMonth').replace('{price}', price(perMonth))}</p>
-                    )}
-                    {offer === 'pass_exam' && <p>{t('pricing.pass_exam.cover')}</p>}
-                    <p>{t('pricing.pass.oneTime')}</p>
-                  </>
+                  <p>{t('pricing.pass.oneTime')}</p>
                 )}
               </div>
               <Button
