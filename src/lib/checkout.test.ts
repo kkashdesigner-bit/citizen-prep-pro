@@ -150,7 +150,7 @@ describe('startCheckout', () => {
     access = { level: 'essentiel', access_until: '2027-03-01T00:00:00Z' };
     await startCheckout({ level: 'essentiel', offer: 'extension' }, { id: 'u1' });
     expect(JSON.parse(localStorage.getItem(PENDING_SUBSCRIPTION_KEY)!)).toEqual({
-      level: 'essentiel', offer: 'extension', before: '2027-03-01T00:00:00Z',
+      level: 'essentiel', offer: 'extension', before: '2027-03-01T00:00:00.000Z',
     });
   });
 
@@ -161,7 +161,7 @@ describe('startCheckout', () => {
 
   it('fetchAccess returns level, end date and lifetime', async () => {
     access = { level: 'complet', access_until: '2027-03-01T00:00:00Z' };
-    expect(await fetchAccess('u1')).toEqual({ level: 'complet', accessUntil: '2027-03-01T00:00:00Z', lifetime: false });
+    expect(await fetchAccess('u1')).toEqual({ level: 'complet', accessUntil: '2027-03-01T00:00:00.000Z', lifetime: false });
     access = { level: 'complet', access_until: null };
     expect(await fetchAccess('u1')).toEqual({ level: 'complet', accessUntil: null, lifetime: true });
   });

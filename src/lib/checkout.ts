@@ -6,10 +6,9 @@
 // (passes can be extended or upgraded); it answers with a 409 { code } when
 // the purchase is not possible.
 
-import { supabase } from '@/integrations/supabase/client';
+import { readMyAccess } from '@/hooks/useSubscription';
 import { callEdge } from '@/lib/edge';
 import { track } from '@/lib/analytics';
-import { resolveTier } from '@/lib/subscriptionTiers';
 import type { Level } from '@/lib/pricing';
 
 // Billing sync for exam-date changes lives with the exam-date save helper.
@@ -55,28 +54,13 @@ type CheckoutUser = { id: string; email?: string | null };
 export type CurrentAccess = { level: string; accessUntil: string | null; lifetime: boolean };
 
 /**
- * The account's current access (server-written): level, end date, lifetime.
- * Reads get_my_access; on older backends, the legacy
- * profiles.subscription_tier (no end date). Throws if the access can't be read.
+ * The account's current access (server-written): level, end date (ISO), lifetime.
+ * Read through useSubscription's readMyAccess, the one place allowed to fall back
+ * to the legacy tier column. Throws if the access can't be read.
  */
 export async function fetchAccess(userId: string): Promise<CurrentAccess> {
-  const { data, error } = await supabase.rpc('get_my_access');
-  if (!error) {
-    const row = (Array.isArray(data) ? data[0] : data) as { level?: string; access_until?: string | null } | null | undefined;
-    const level = row?.level ?? 'free';
-    const accessUntil = row?.access_until ?? null;
-    return { level, accessUntil, lifetime: level === 'complet' && accessUntil === null };
-  }
-  if (error.code !== 'PGRST202') throw new Error(error.message || 'access lookup failed');
-  const fb = await supabase
-    .from('profiles')
-    .select('subscription_tier')
-    .eq('id', userId)
-    .maybeSingle();
-  if (fb.error) throw new Error(fb.error.message || 'profile lookup failed');
-  const tier = resolveTier(fb.data as { subscription_tier?: string | null } | null);
-  const level = tier === 'standard' ? 'essentiel' : tier === 'free' ? 'free' : 'complet';
-  return { level, accessUntil: null, lifetime: tier === 'lifetime' };
+  const a = await readMyAccess(userId);
+  return { level: a.level, accessUntil: a.accessUntil ? a.accessUntil.toISOString() : null, lifetime: a.lifetime };
 }
 
 /** Whether the account already has lifetime access (see fetchAccess). */

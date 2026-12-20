@@ -23,7 +23,11 @@ const chain: any = {
 };
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: mockUser, loading: false }) }));
-vi.mock('@/hooks/useSubscription', () => ({ useSubscription: () => ({ refresh: refreshMock }) }));
+// Keep the real readMyAccess (it reads through the mocked supabase client).
+vi.mock('@/hooks/useSubscription', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/useSubscription')>()),
+  useSubscription: () => ({ refresh: refreshMock }),
+}));
 vi.mock('@/lib/analytics', () => ({ track: (...a: any[]) => trackMock(...a) }));
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k, language: 'fr' }) }));
 vi.mock('sonner', () => ({ toast: { success: (...a: any[]) => toastSuccess(...a), info: vi.fn(), error: vi.fn() } }));

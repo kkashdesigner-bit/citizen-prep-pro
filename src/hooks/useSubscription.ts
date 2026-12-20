@@ -22,7 +22,7 @@ export type AccessSource = 'subscription' | 'pass' | 'lifetime' | null | undefin
 
 const SOURCES = new Set(['subscription', 'pass', 'lifetime']);
 
-type Access = { level: AccessLevel; accessUntil: Date | null; lifetime: boolean; source: AccessSource };
+export type Access = { level: AccessLevel; accessUntil: Date | null; lifetime: boolean; source: AccessSource };
 
 const FREE_ACCESS: Access = { level: 'free', accessUntil: null, lifetime: false, source: undefined };
 
@@ -55,6 +55,25 @@ function accessFromTier(tier: SubscriptionTier): Access {
     case 'standard': return { level: 'essentiel', accessUntil: null, lifetime: false, source: undefined };
     default: return FREE_ACCESS;
   }
+}
+
+/**
+ * The account's access, read once. This is the ONLY place that may read the
+ * legacy profiles.subscription_tier / is_subscribed columns: the v2 webhook no
+ * longer writes them, so they serve only on older backends
+ * (PGRST202). Throws on any other error.
+ */
+export async function readMyAccess(userId: string): Promise<Access> {
+  const { data, error } = await supabase.rpc('get_my_access');
+  if (!error) return accessFromRpc(data);
+  if (error.code !== 'PGRST202') throw error;
+  const fb = await supabase
+    .from('profiles')
+    .select('subscription_tier, is_subscribed')
+    .eq('id', userId)
+    .maybeSingle();
+  if (fb.error) throw fb.error;
+  return accessFromTier(resolveTier(fb.data));
 }
 
 function tierFromAccess(a: Access): SubscriptionTier {
@@ -93,20 +112,12 @@ export function useSubscription() {
       // known access for this user instead of silently dropping to free.
       let resolved: Access | null = null;
       for (let i = 0; i < SUBSCRIPTION_RETRY.attempts && !cancelled; i++) {
-        const { data, error } = await supabase.rpc('get_my_access');
-        if (!error) { resolved = accessFromRpc(data); break; }
-        let lastError: unknown = error;
-        if (error.code === 'PGRST202') {
-          // Older backend → compatibility read.
-          const fb = await supabase
-            .from('profiles')
-            .select('subscription_tier, is_subscribed')
-            .eq('id', userId)
-            .maybeSingle();
-          if (!fb.error) { resolved = accessFromTier(resolveTier(fb.data)); break; }
-          lastError = fb.error;
+        try {
+          resolved = await readMyAccess(userId);
+          break;
+        } catch (err) {
+          console.error('Error fetching subscription data:', err);
         }
-        console.error('Error fetching subscription data:', lastError);
         if (i < SUBSCRIPTION_RETRY.attempts - 1) await new Promise(r => setTimeout(r, SUBSCRIPTION_RETRY.delayMs));
       }
       if (cancelled) return;

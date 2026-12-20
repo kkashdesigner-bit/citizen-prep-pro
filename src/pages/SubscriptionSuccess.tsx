@@ -8,8 +8,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { PENDING_SUBSCRIPTION_KEY, readPendingPurchase, type PendingPurchase } from '@/lib/checkout';
-import { useSubscription, type AccessLevel } from '@/hooks/useSubscription';
-import { levelLabel, resolveTier } from '@/lib/subscriptionTiers';
+import { useSubscription, readMyAccess, type AccessLevel } from '@/hooks/useSubscription';
+import { levelLabel } from '@/lib/subscriptionTiers';
 import { track } from '@/lib/analytics';
 
 /** How long we wait for the Stripe webhook to grant the access: every second, 10 s max. */
@@ -43,33 +43,17 @@ function reflectsPurchase(pending: PendingPurchase, access: Granted): boolean {
 }
 
 /**
- * One read of the access. get_my_access first; on older backends
- * (PGRST202) the legacy profiles.subscription_tier. null = not paid (yet).
+ * One read of the access through useSubscription's readMyAccess (the only
+ * place allowed to fall back to the legacy tier column). null = not paid (yet)
+ * or not readable right now.
  */
-async function readAccess(userId: string, useLegacy: { current: boolean }): Promise<Granted | null> {
-    if (!useLegacy.current) {
-        const { data, error } = await supabase.rpc('get_my_access');
-        if (!error) {
-            const row = (Array.isArray(data) ? data[0] : data) as { level?: string; access_until?: string | null } | null | undefined;
-            if (row?.level === 'essentiel' || row?.level === 'complet') {
-                const accessUntil = row.access_until ?? null;
-                return { level: row.level, lifetime: row.level === 'complet' && accessUntil === null, accessUntil };
-            }
-            return null;
-        }
-        if (error.code !== 'PGRST202') return null;
-        useLegacy.current = true;
-    }
-    const { data } = await supabase
-        .from('profiles')
-        .select('subscription_tier')
-        .eq('id', userId)
-        .maybeSingle();
-    switch (resolveTier(data as { subscription_tier?: string | null } | null)) {
-        case 'lifetime': return { level: 'complet', lifetime: true, accessUntil: null };
-        case 'premium': return { level: 'complet', lifetime: false, accessUntil: null };
-        case 'standard': return { level: 'essentiel', lifetime: false, accessUntil: null };
-        default: return null;
+async function readAccess(userId: string): Promise<Granted | null> {
+    try {
+        const a = await readMyAccess(userId);
+        if (a.level === 'free') return null;
+        return { level: a.level, lifetime: a.lifetime, accessUntil: a.accessUntil ? a.accessUntil.toISOString() : null };
+    } catch {
+        return null;
     }
 }
 
@@ -101,7 +85,6 @@ export default function SubscriptionSuccess() {
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
-        const useLegacy = { current: false };
 
         let timer: ReturnType<typeof setTimeout> | undefined;
         let wake: (() => void) | undefined;
@@ -123,7 +106,7 @@ export default function SubscriptionSuccess() {
             if (displayName) setFirstName(String(displayName));
 
             for (let i = 0; i < CONFIRM_POLL.attempts && !cancelled; i++) {
-                const access = await readAccess(user.id, useLegacy);
+                const access = await readAccess(user.id);
                 if (cancelled) return;
                 if (access && (!pending || reflectsPurchase(pending, access))) {
                     setGranted(access);

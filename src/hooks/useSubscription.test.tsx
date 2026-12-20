@@ -37,7 +37,7 @@ vi.mock('@/integrations/supabase/client', () => {
   };
 });
 
-import { useSubscription, SUBSCRIPTION_RETRY } from './useSubscription';
+import { useSubscription, SUBSCRIPTION_RETRY, readMyAccess } from './useSubscription';
 
 const FUTURE = '2027-03-01T00:00:00.000Z';
 const access = (level: string, access_until: string | null = null): Res =>
@@ -211,5 +211,30 @@ describe('useSubscription', () => {
     await act(async () => { await result.current.refresh(); });
     await waitFor(() => expect(result.current.isLifetime).toBe(true));
     expect(result.current.loading).toBe(false);
+  });
+});
+
+describe('readMyAccess (the one place that reads the access)', () => {
+  beforeEach(() => { rpcCalls = 0; profileCalls = 0; });
+
+  it('reads get_my_access', async () => {
+    rpcResponses = [{ data: [{ level: 'essentiel', access_until: FUTURE, source: 'pass' }], error: null }];
+    const a = await readMyAccess('u1');
+    expect(a).toEqual({ level: 'essentiel', accessUntil: new Date(FUTURE), lifetime: false, source: 'pass' });
+    expect(profileCalls).toBe(0);
+  });
+
+  it('falls back to the legacy tier only when the RPC is missing (PGRST202)', async () => {
+    rpcResponses = [{ data: null, error: { code: 'PGRST202', message: 'missing' } }];
+    profileResponses = [{ data: { subscription_tier: 'lifetime' }, error: null }];
+    const a = await readMyAccess('u1');
+    expect(a).toMatchObject({ level: 'complet', lifetime: true, accessUntil: null });
+    expect(profileCalls).toBe(1);
+  });
+
+  it('throws on any other error, without the legacy read', async () => {
+    rpcResponses = [{ data: null, error: { code: '500', message: 'boom' } }];
+    await expect(readMyAccess('u1')).rejects.toThrow();
+    expect(profileCalls).toBe(0);
   });
 });
