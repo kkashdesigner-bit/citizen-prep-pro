@@ -2,8 +2,9 @@
 --
 -- Every purchase writes one row in public.access_grants (Stripe webhook,
 -- service role). Access is computed from the rows by current_access():
--- the highest active level (complet > essentiel, else free) and until when
--- (end of the contiguous chain of that level's grants; NULL = never ends).
+-- the highest active level (complet > essentiel, else free), until when
+-- (end of the contiguous chain of that level's grants; NULL = never ends)
+-- and its source (lifetime / subscription / pass, NULL when free; see 4.).
 -- When no grant is active the result is always ('free', NULL): a paid level
 -- is never returned with a past access_until, so clients can trust it as-is.
 --
@@ -100,9 +101,27 @@ BEGIN
 END;
 $$;
 
--- 4. current_access(p_user): level + access_until from the ledger ----------
-CREATE OR REPLACE FUNCTION public.current_access(p_user uuid)
-RETURNS TABLE (level text, access_until timestamptz)
+-- 4. current_access(p_user): level + access_until + source from the ledger -
+-- source tells the client what kind of access the effective level comes from:
+--   NULL           level = 'free'.
+--   'lifetime'     access_until IS NULL (a never-ending grant is in the chain).
+--   'subscription' any active grant (not revoked, started, not ended) of the
+--                  effective level is 'monthly' or 'legacy'.
+--   'pass'         otherwise (the active grants of that level are pass_3m /
+--                  pass_exam / extension).
+-- 'subscription' wins over 'pass' when a monthly and a pass of the same level
+-- are both active, so the client still shows the monthly's Cancel button.
+-- Only grants of the effective level count: a complet pass with an essentiel
+-- monthly is ('complet', ..., 'pass').
+--
+-- A function's return type cannot change with CREATE OR REPLACE, so both
+-- functions are dropped and recreated (get_my_access first: it calls
+-- current_access). DROP ... IF EXISTS keeps this re-runnable. Callers read
+-- the columns by name (refresh_access_cache, get_my_access), never by position.
+DROP FUNCTION IF EXISTS public.get_my_access();
+DROP FUNCTION IF EXISTS public.current_access(uuid);
+CREATE FUNCTION public.current_access(p_user uuid)
+RETURNS TABLE (level text, access_until timestamptz, source text)
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
@@ -114,6 +133,7 @@ DECLARE
   v_end   timestamptz;
   v_next  timestamptz;
   v_open  boolean;
+  v_sub   boolean;
 BEGIN
   -- Highest active level (not revoked, started, not ended).
   SELECT g.level INTO v_level
@@ -126,13 +146,15 @@ BEGIN
    LIMIT 1;
 
   IF v_level IS NULL THEN
-    level := 'free'; access_until := NULL;
+    level := 'free'; access_until := NULL; source := NULL;
     RETURN NEXT; RETURN;
   END IF;
 
-  -- Start of the chain: the active grants of that level.
-  SELECT COALESCE(pg_catalog.bool_or(g.ends_at IS NULL), false), pg_catalog.max(g.ends_at)
-    INTO v_open, v_end
+  -- Start of the chain: the active grants of that level. v_sub: one of them
+  -- is a subscription (monthly or legacy).
+  SELECT COALESCE(pg_catalog.bool_or(g.ends_at IS NULL), false), pg_catalog.max(g.ends_at),
+         COALESCE(pg_catalog.bool_or(g.source IN ('monthly', 'legacy')), false)
+    INTO v_open, v_end, v_sub
     FROM public.access_grants g
    WHERE g.user_id = p_user
      AND g.level = v_level
@@ -157,6 +179,9 @@ BEGIN
 
   level := v_level;
   access_until := CASE WHEN v_open THEN NULL ELSE v_end END;
+  source := CASE WHEN v_open THEN 'lifetime'
+                 WHEN v_sub  THEN 'subscription'
+                 ELSE 'pass' END;
   RETURN NEXT;
 END;
 $$;
@@ -164,14 +189,15 @@ REVOKE ALL ON FUNCTION public.current_access(uuid) FROM PUBLIC, anon, authentica
 GRANT EXECUTE ON FUNCTION public.current_access(uuid) TO service_role;
 
 -- 5. get_my_access(): the caller's own access -------------------------------
-CREATE OR REPLACE FUNCTION public.get_my_access()
-RETURNS TABLE (level text, access_until timestamptz)
+-- Dropped above, before current_access.
+CREATE FUNCTION public.get_my_access()
+RETURNS TABLE (level text, access_until timestamptz, source text)
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-  SELECT c.level, c.access_until FROM public.current_access(auth.uid()) c;
+  SELECT c.level, c.access_until, c.source FROM public.current_access(auth.uid()) c;
 $$;
 REVOKE ALL ON FUNCTION public.get_my_access() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_my_access() TO authenticated;

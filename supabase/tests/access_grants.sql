@@ -53,7 +53,7 @@ END $$;
 -- Users for the ledger cases (profiles created by handle_new_user).
 INSERT INTO auth.users (id, email)
 SELECT ('bbbbbbbb-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'g' || n || '@ex.fr'
-FROM generate_series(1, 20) n;
+FROM generate_series(1, 26) n;
 
 -- Content fixtures for the c1 guarantees (class 10 is paid-only).
 INSERT INTO public.classes (id, class_number, title, content) VALUES
@@ -85,6 +85,8 @@ END $$;
 \set U10 '''bbbbbbbb-0000-0000-0000-000000000010'''
 \set U18 '''bbbbbbbb-0000-0000-0000-000000000018'''
 \set U13 '''bbbbbbbb-0000-0000-0000-000000000013'''
+\set U21 '''bbbbbbbb-0000-0000-0000-000000000021'''
+\set U25 '''bbbbbbbb-0000-0000-0000-000000000025'''
 \set C01 '''cccccccc-0000-0000-0000-000000000001'''
 \set C03 '''cccccccc-0000-0000-0000-000000000003'''
 \set C04 '''cccccccc-0000-0000-0000-000000000004'''
@@ -135,7 +137,16 @@ INSERT INTO public.access_grants (user_id, level, source, starts_at, ends_at, re
   ('bbbbbbbb-0000-0000-0000-000000000019', 'essentiel', 'extension', now() + interval '10 days', now() + interval '20 days', now(), 'e19b'),
   ('bbbbbbbb-0000-0000-0000-000000000019', 'essentiel', 'extension', now() + interval '5 days', now() + interval '25 days', NULL, 'e19c'),
   -- cascade fixture
-  ('bbbbbbbb-0000-0000-0000-000000000020', 'complet', 'monthly', now(), now() + interval '30 days', NULL, 'e20');
+  ('bbbbbbbb-0000-0000-0000-000000000020', 'complet', 'monthly', now(), now() + interval '30 days', NULL, 'e20'),
+  -- source fixtures (S*)
+  ('bbbbbbbb-0000-0000-0000-000000000021', 'essentiel', 'monthly', now(), now() + interval '30 days', NULL, 's21'),
+  ('bbbbbbbb-0000-0000-0000-000000000022', 'essentiel', 'pass_3m', now(), now() + interval '90 days', NULL, 's22'),
+  ('bbbbbbbb-0000-0000-0000-000000000023', 'complet', 'extension', now(), now() + interval '30 days', NULL, 's23'),
+  ('bbbbbbbb-0000-0000-0000-000000000024', 'complet', 'lifetime', now(), NULL, NULL, 's24'),
+  ('bbbbbbbb-0000-0000-0000-000000000025', 'complet', 'pass_exam', now(), now() + interval '60 days', NULL, 's25a'),
+  ('bbbbbbbb-0000-0000-0000-000000000025', 'complet', 'monthly', now(), now() + interval '30 days', NULL, 's25b'),
+  ('bbbbbbbb-0000-0000-0000-000000000026', 'complet', 'pass_exam', now(), now() + interval '20 days', NULL, 's26a'),
+  ('bbbbbbbb-0000-0000-0000-000000000026', 'essentiel', 'monthly', now(), now() + interval '30 days', NULL, 's26b');
 
 -- Chain edge cases
 SELECT pg_temp.expect_value('chain: overlapping grants -> +30d', 'postgres', NULL,
@@ -182,6 +193,57 @@ SELECT pg_temp.expect_value('c1: expired-only second exam -> daily_exam_limit', 
 SELECT pg_temp.expect('c1: revoked-only first exam of the day', 'authenticated', :U08, 'SELECT public.start_exam()', false);
 SELECT pg_temp.expect_value('c1: revoked-only second exam -> daily_exam_limit', 'authenticated', :U08,
   'SELECT public.start_exam()::text', 'ERROR: daily_exam_limit');
+
+-- S: source column (level, access_until, source)
+SELECT pg_temp.expect_value('S current_access returns level, access_until, source in that order', 'postgres', NULL,
+  $q$SELECT pg_get_function_result('public.current_access(uuid)'::regprocedure)$q$,
+  'TABLE(level text, access_until timestamp with time zone, source text)');
+SELECT pg_temp.expect_value('S get_my_access returns level, access_until, source in that order', 'postgres', NULL,
+  $q$SELECT pg_get_function_result('public.get_my_access()'::regprocedure)$q$,
+  'TABLE(level text, access_until timestamp with time zone, source text)');
+SELECT pg_temp.expect_value('S monthly only -> subscription', 'postgres', NULL,
+  $q$SELECT level || '|' || (access_until = now() + interval '30 days')::text || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000021')$q$, 'essentiel|true|subscription');
+SELECT pg_temp.expect_value('S monthly only via get_my_access -> subscription', 'authenticated', :U21,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.get_my_access()$q$, 'essentiel|subscription');
+SELECT pg_temp.expect_value('S legacy +35d grant -> subscription', 'postgres', NULL,
+  $q$SELECT level || '|' || (access_until IS NOT NULL)::text || '|' || coalesce(source, 'NULL') FROM public.current_access('cccccccc-0000-0000-0000-000000000001')$q$, 'essentiel|true|subscription');
+SELECT pg_temp.expect_value('S pass_3m only -> pass', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000022')$q$, 'essentiel|pass');
+SELECT pg_temp.expect_value('S extension only -> pass', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000023')$q$, 'complet|pass');
+SELECT pg_temp.expect_value('S lifetime (no end) -> lifetime', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(access_until::text, 'NULL') || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000024')$q$, 'complet|NULL|lifetime');
+SELECT pg_temp.expect_value('S backfilled legacy lifetime (no end) -> lifetime', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(access_until::text, 'NULL') || '|' || coalesce(source, 'NULL') FROM public.current_access('cccccccc-0000-0000-0000-000000000003')$q$, 'complet|NULL|lifetime');
+SELECT pg_temp.expect_value('S monthly + open-ended grant later in the chain -> lifetime', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(access_until::text, 'NULL') || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000016')$q$, 'complet|NULL|lifetime');
+SELECT pg_temp.expect_value('S active monthly + active pass of the same level -> subscription', 'postgres', NULL,
+  $q$SELECT level || '|' || (access_until = now() + interval '60 days')::text || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000025')$q$, 'complet|true|subscription');
+SELECT pg_temp.expect_value('S monthly + pass via get_my_access -> subscription', 'authenticated', :U25,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.get_my_access()$q$, 'complet|subscription');
+SELECT pg_temp.expect_value('S complet pass + essentiel monthly -> complet, pass (source follows the effective level)', 'postgres', NULL,
+  $q$SELECT level || '|' || (access_until = now() + interval '20 days')::text || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000026')$q$, 'complet|true|pass');
+SELECT pg_temp.expect_value('S no grants -> source NULL (current_access)', 'postgres', NULL,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.current_access('bbbbbbbb-0000-0000-0000-000000000001')$q$, 'free|NULL');
+SELECT pg_temp.expect_value('S no grants -> source NULL (get_my_access as that user)', 'authenticated', :U01,
+  $q$SELECT level || '|' || coalesce(access_until::text, 'NULL') || '|' || coalesce(source, 'NULL') FROM public.get_my_access()$q$, 'free|NULL|NULL');
+SELECT pg_temp.expect_value('S expired-only -> source NULL (get_my_access as that user)', 'authenticated', :U07,
+  $q$SELECT level || '|' || coalesce(access_until::text, 'NULL') || '|' || coalesce(source, 'NULL') FROM public.get_my_access()$q$, 'free|NULL|NULL');
+SELECT pg_temp.expect_value('S revoked-only -> source NULL (get_my_access as that user)', 'authenticated', :U08,
+  $q$SELECT level || '|' || coalesce(source, 'NULL') FROM public.get_my_access()$q$, 'free|NULL');
+SELECT pg_temp.expect_value('S cache still follows the ledger (refresh_access_cache reads by name)', 'postgres', NULL,
+  $q$SELECT plan_level || '|' || (access_until = now() + interval '20 days')::text FROM public.profiles WHERE id = 'bbbbbbbb-0000-0000-0000-000000000026'$q$, 'complet|true');
+SELECT pg_temp.expect_value('S get_my_access executable by authenticated only (grants re-applied)', 'postgres', NULL,
+  $q$SELECT has_function_privilege('authenticated', 'public.get_my_access()', 'EXECUTE')::text
+          || '|' || has_function_privilege('anon', 'public.get_my_access()', 'EXECUTE')::text
+          || '|' || (SELECT count(*) FROM aclexplode((SELECT proacl FROM pg_proc WHERE oid = 'public.get_my_access()'::regprocedure)) a WHERE a.grantee = 0)::text$q$,
+  'true|false|0');
+SELECT pg_temp.expect_value('S current_access executable by service_role only (grants re-applied)', 'postgres', NULL,
+  $q$SELECT has_function_privilege('service_role', 'public.current_access(uuid)', 'EXECUTE')::text
+          || '|' || has_function_privilege('authenticated', 'public.current_access(uuid)', 'EXECUTE')::text
+          || '|' || has_function_privilege('anon', 'public.current_access(uuid)', 'EXECUTE')::text
+          || '|' || (SELECT count(*) FROM aclexplode((SELECT proacl FROM pg_proc WHERE oid = 'public.current_access(uuid)'::regprocedure)) a WHERE a.grantee = 0)::text$q$,
+  'true|false|false|0');
 
 -- G1
 SELECT pg_temp.expect_value('G1 no grants -> free', 'postgres', NULL,
@@ -330,7 +392,7 @@ SELECT pg_temp.expect_value('G12 unsubscribed standard has no paid access', 'aut
 
 -- has_paid_access() (fast EXISTS) agrees with current_access for every fixture user
 SELECT pg_temp.expect_value('has_paid_access = (current_access level <> free) for all users', 'postgres', NULL,
-  'SELECT pg_temp.paid_access_mismatches()', 'users=26 mismatches=none');
+  'SELECT pg_temp.paid_access_mismatches()', 'users=32 mismatches=none');
 
 -- Cascade: deleting the auth user removes the grants
 SELECT pg_temp.expect('cascade: delete auth user with grants', 'postgres', NULL,
