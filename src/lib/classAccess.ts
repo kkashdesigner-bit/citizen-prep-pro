@@ -87,3 +87,27 @@ export function isClassIdUnlocked(
   if (!clazz) return false;
   return isClassUnlocked(tier, clazz, classes, progress, options);
 }
+
+export type ClassPageAccess =
+  | { status: 'allowed' }
+  | { status: 'denied'; reason: 'unknown' | 'beyond_free' | 'finish_previous'; classNumber?: number };
+
+/**
+ * Access to /parcours/classe/:id, decided from the user's Parcours list alone so
+ * the lesson is never fetched or rendered before the decision.
+ * Standard keeps this page's historical rule (previous class completed, no
+ * minimum score).
+ */
+export function decideClassPageAccess(
+  tier: SubscriptionTier,
+  classId: string | undefined,
+  classes: ClassRef[],
+  progress: Record<string, ClassProgressRef | undefined>,
+): ClassPageAccess {
+  if (tier === 'premium' || tier === 'lifetime') return { status: 'allowed' };
+  const clazz = classId ? classes.find(c => c.id === classId) : undefined;
+  if (!clazz) return { status: 'denied', reason: 'unknown' };
+  if (isClassUnlocked(tier, clazz, classes, progress, { standardMinPrevScore: 0 })) return { status: 'allowed' };
+  const beyondFree = tier === 'free' && clazz.class_number > FREE_CLASS_LIMIT;
+  return { status: 'denied', reason: beyondFree ? 'beyond_free' : 'finish_previous', classNumber: clazz.class_number };
+}

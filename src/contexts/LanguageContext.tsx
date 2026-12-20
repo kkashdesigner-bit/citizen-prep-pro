@@ -7,6 +7,11 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'quiz.gate.back': "Retour au tableau de bord",
+    'quiz.gate.feature.exam_limit': "Examens illimités",
+    'quiz.gate.feature.category_training': "Entraînement ciblé",
+    'quiz.gate.feature.revision': "Révision des erreurs",
+    'quiz.gate.feature.classes': "Parcours complet",
     'quiz.lockedClass.back': "Retour au Parcours",
     'quiz.lockedClass.feature': "Classe verrouillée du Parcours",
     'classDetail.gate.locked': "Classe {n} — {title}",
@@ -721,6 +726,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'quiz.gate.back': "Back to dashboard",
+    'quiz.gate.feature.exam_limit': "Unlimited exams",
+    'quiz.gate.feature.category_training': "Targeted training",
+    'quiz.gate.feature.revision': "Mistake review",
+    'quiz.gate.feature.classes': "Full learning path",
     'quiz.lockedClass.back': "Back to the Parcours",
     'quiz.lockedClass.feature': "Locked Parcours class",
     'classDetail.gate.locked': "Class {n} — {title}",
@@ -1429,6 +1439,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'quiz.gate.back': "العودة إلى لوحة التحكم",
+    'quiz.gate.feature.exam_limit': "امتحانات غير محدودة",
+    'quiz.gate.feature.category_training': "تدريب موجّه",
+    'quiz.gate.feature.revision': "مراجعة الأخطاء",
+    'quiz.gate.feature.classes': "المسار الكامل",
     'quiz.lockedClass.back': "العودة إلى المسار",
     'quiz.lockedClass.feature': "درس مقفل في المسار",
     'classDetail.gate.locked': "الدرس {n} — {title}",
@@ -2137,6 +2152,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'quiz.gate.back': "Volver al panel",
+    'quiz.gate.feature.exam_limit': "Exámenes ilimitados",
+    'quiz.gate.feature.category_training': "Entrenamiento específico",
+    'quiz.gate.feature.revision': "Repaso de errores",
+    'quiz.gate.feature.classes': "Recorrido completo",
     'quiz.lockedClass.back': "Volver al recorrido",
     'quiz.lockedClass.feature': "Clase bloqueada del recorrido",
     'classDetail.gate.locked': "Clase {n} — {title}",
@@ -2845,6 +2865,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'quiz.gate.back': "Voltar ao painel",
+    'quiz.gate.feature.exam_limit': "Exames ilimitados",
+    'quiz.gate.feature.category_training': "Treino direcionado",
+    'quiz.gate.feature.revision': "Revisão de erros",
+    'quiz.gate.feature.classes': "Percurso completo",
     'quiz.lockedClass.back': "Voltar ao percurso",
     'quiz.lockedClass.feature': "Aula bloqueada do percurso",
     'classDetail.gate.locked': "Aula {n} — {title}",
@@ -3553,6 +3578,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'quiz.gate.back': "返回仪表板",
+    'quiz.gate.feature.exam_limit': "无限次考试",
+    'quiz.gate.feature.category_training': "专项训练",
+    'quiz.gate.feature.revision': "错题复习",
+    'quiz.gate.feature.classes': "完整学习路径",
     'quiz.lockedClass.back': "返回学习路径",
     'quiz.lockedClass.feature': "学习路径中的锁定课程",
     'classDetail.gate.locked': "第 {n} 课 — {title}",
@@ -4261,6 +4291,11 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'quiz.gate.back': "Panele dön",
+    'quiz.gate.feature.exam_limit': "Sınırsız sınav",
+    'quiz.gate.feature.category_training': "Hedefli çalışma",
+    'quiz.gate.feature.revision': "Hata tekrarı",
+    'quiz.gate.feature.classes': "Tam öğrenme yolu",
     'quiz.lockedClass.back': "Parcours'a dön",
     'quiz.lockedClass.feature': "Kilitli Parcours dersi",
     'classDetail.gate.locked': "Ders {n} — {title}",

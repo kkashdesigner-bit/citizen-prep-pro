@@ -57,3 +57,31 @@ describe('isClassIdUnlocked (quiz ?classId= gate)', () => {
     expect(isClassIdUnlocked('lifetime', byNum(9).id, classes, {})).toBe(true);
   });
 });
+
+describe('decideClassPageAccess (class detail page)', () => {
+  it('premium/lifetime: any id, even unknown', async () => {
+    const { decideClassPageAccess } = await import('./classAccess');
+    expect(decideClassPageAccess('premium', 'nope', classes, {}).status).toBe('allowed');
+    expect(decideClassPageAccess('lifetime', byNum(9).id, classes, {}).status).toBe('allowed');
+  });
+
+  it('free: class 1 open; class 2 needs class 1 passed; class 5+ never', async () => {
+    const { decideClassPageAccess } = await import('./classAccess');
+    expect(decideClassPageAccess('free', byNum(1).id, classes, {}).status).toBe('allowed');
+    expect(decideClassPageAccess('free', byNum(2).id, classes, {})).toMatchObject({ status: 'denied', reason: 'finish_previous' });
+    const allPassed = Object.fromEntries(classes.map(c => [c.id, done(100)]));
+    expect(decideClassPageAccess('free', byNum(5).id, classes, allPassed)).toMatchObject({ status: 'denied', reason: 'beyond_free' });
+  });
+
+  it('standard: previous class completed, no minimum score (page rule kept)', async () => {
+    const { decideClassPageAccess } = await import('./classAccess');
+    expect(decideClassPageAccess('standard', byNum(8).id, classes, {})).toMatchObject({ status: 'denied', reason: 'finish_previous' });
+    expect(decideClassPageAccess('standard', byNum(8).id, classes, { [byNum(7).id]: done(10) }).status).toBe('allowed');
+  });
+
+  it('free/standard: an id outside the user path is denied', async () => {
+    const { decideClassPageAccess } = await import('./classAccess');
+    expect(decideClassPageAccess('free', 'ffffffff-ffff-ffff-ffff-ffffffffffff', classes, {})).toMatchObject({ status: 'denied', reason: 'unknown' });
+    expect(decideClassPageAccess('standard', '480', classes, {})).toMatchObject({ status: 'denied', reason: 'unknown' });
+  });
+});

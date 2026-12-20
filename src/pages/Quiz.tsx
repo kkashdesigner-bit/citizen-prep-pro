@@ -11,7 +11,7 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
 import { ExamLevel, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
-import { isClassIdUnlocked } from '@/lib/classAccess';
+import { decideQuizAccess, type QuizAccess } from '@/lib/quizAccess';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
@@ -67,9 +67,8 @@ export default function Quiz() {
 
   const navigate = useNavigate();
   const { t, language } = useLanguage();
-  const { tier, isStandardOrAbove, isPremium, loading: tierLoading } = useSubscription();
+  const { tier, loading: tierLoading } = useSubscription();
 
-  const isFreeUser = tier === 'free';
   const { user, loading: authLoading } = useAuth();
   const { profile, loading: profileLoading } = useUserProfile();
 
@@ -93,21 +92,6 @@ export default function Quiz() {
     ready: parcoursReady,
   } = useParcours();
 
-  // --- Parcours class access (/quiz?classId=…) ---
-  // Free users may only open classes the Parcours UI unlocks for them (shared
-  // rule in lib/classAccess). Decided BEFORE any class question is fetched.
-  // Standard/Premium/Lifetime are not gated here (unchanged behaviour).
-  const classAccess: 'none' | 'pending' | 'allowed' | 'denied' = !classIdParam
-    ? 'none'
-    : (authLoading || tierLoading)
-      ? 'pending'
-      : tier !== 'free'
-        ? 'allowed'
-        : (profileLoading || !parcoursReady)
-          ? 'pending'
-          : isClassIdUnlocked(tier, classIdParam, parcoursClasses, parcoursProgress)
-            ? 'allowed'
-            : 'denied';
   const [examsTakenToday, setExamsTakenToday] = useState<number | null>(null);
 
   useEffect(() => {
@@ -115,43 +99,37 @@ export default function Quiz() {
       setExamsTakenToday(0);
       return;
     }
+    let cancelled = false;
     const fetchExams = async () => {
-      const { data } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
-      if (data?.exam_history) {
-        const history = data.exam_history as any[];
-        const today = new Date().toISOString().split('T')[0];
-        const count = history.filter(e => e.date?.startsWith(today)).length;
-        setExamsTakenToday(count);
-      } else {
-        setExamsTakenToday(0);
-      }
+      const { data, error } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
+      if (cancelled) return;
+      if (error) console.error('exam_history fetch failed', error);
+      const history = (data?.exam_history as any[] | null) || [];
+      const today = new Date().toISOString().split('T')[0];
+      setExamsTakenToday(history.filter(e => e.date?.startsWith(today)).length);
     };
     fetchExams();
+    return () => { cancelled = true; };
   }, [user]);
 
-  // --- Tier-based access gate ---
-  const [showGate, setShowGate] = useState(false);
-  const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
-
-  useEffect(() => {
-    if (tierLoading || examsTakenToday === null) return;
-
-    // Premium users never see gates
-    if (isPremium) return;
-
-    if (isFreeUser && rawMode !== 'demo' && rawMode !== 'exam' && !classIdParam) {
-      // Free users can't access study/training modes
-      setGateTier('standard');
-      setShowGate(true);
-    } else if (isFreeUser && rawMode === 'exam' && examsTakenToday >= 1) {
-      // Free users get 1 full exam per day
-      setGateTier('standard');
-      setShowGate(true);
-    } else if (isStandardOrAbove && !isPremium && rawMode === 'study') {
-      setGateTier('premium');
-      setShowGate(true);
-    }
-  }, [tierLoading, isFreeUser, isStandardOrAbove, isPremium, rawMode, examsTakenToday, classIdParam]);
+  // --- Access decision (lib/quizAccess) ---
+  // Decided BEFORE any question is fetched; when denied, only the gate renders.
+  const needsParcours = !!classIdParam && tier !== 'premium' && tier !== 'lifetime';
+  const access: QuizAccess | null =
+    authLoading || tierLoading || profileLoading || examsTakenToday === null || (needsParcours && !parcoursReady)
+      ? null
+      : decideQuizAccess({
+          tier,
+          mode: rawMode,
+          category: categoryParam,
+          subcategory: subcategoryParam,
+          hard: hardModeParam,
+          adaptive: adaptiveParam,
+          classId: classIdParam,
+          examsTakenToday,
+          classes: parcoursClasses,
+          progress: parcoursProgress,
+        });
 
   // Free users can take full exams (1/day) — no longer forced to demo mode
   const effectiveMode: QuizMode = rawMode;
@@ -182,7 +160,7 @@ export default function Quiz() {
     freshOnly: freshOnlyParam,
     hardMode: hardModeParam,
     adaptive: adaptiveParam,
-    enabled: classAccess === 'none' || classAccess === 'allowed',
+    enabled: access?.status === 'allowed',
   });
 
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -487,21 +465,22 @@ export default function Quiz() {
     navigate('/');
   }, [navigate]);
 
-  // ─── Locked Parcours class: paywall only, no questions were fetched ───
-  if (classAccess === 'denied') {
+  // ─── Access denied: paywall only, no question was fetched ───
+  if (access?.status === 'denied') {
+    const exitTo = user ? '/learn' : '/';
     return (
       <div className="min-h-screen bg-background">
         <div className="sticky top-0 z-50 bg-white border-b border-slate-200 h-14 flex items-center px-4">
-          <button onClick={() => navigate('/parcours')} className="text-slate-500 hover:text-slate-800 flex items-center gap-2 text-sm font-medium">
-            <X className="h-4 w-4" /> {t('quiz.lockedClass.back')}
+          <button onClick={() => navigate(exitTo)} className="text-slate-500 hover:text-slate-800 flex items-center gap-2 text-sm font-medium">
+            <X className="h-4 w-4" /> {t('quiz.gate.back')}
           </button>
         </div>
         <SubscriptionGate
           open
-          onOpenChange={(open) => { if (!open) navigate('/parcours'); }}
-          requiredTier="standard"
-          featureLabel={t('quiz.lockedClass.feature')}
-          context="classes"
+          onOpenChange={(open) => { if (!open) navigate(exitTo); }}
+          requiredTier={access.requiredTier}
+          featureLabel={t(`quiz.gate.feature.${access.context}`)}
+          context={access.context}
         />
       </div>
     );
@@ -844,17 +823,6 @@ export default function Quiz() {
           </div>
         </div>
       </div>
-
-      <SubscriptionGate
-        open={showGate}
-        onOpenChange={(open) => {
-          setShowGate(open);
-          if (!open) navigate(-1);
-        }}
-        requiredTier={gateTier}
-        featureLabel={gateTier === 'premium' ? 'Entraînement par catégorie' : 'Examens illimités'}
-        context={gateTier === 'premium' ? 'category_training' : 'exam_limit'}
-      />
 
       {/* ─── Exit Warning Modal ─── */}
       <Dialog open={showExitWarning} onOpenChange={setShowExitWarning}>

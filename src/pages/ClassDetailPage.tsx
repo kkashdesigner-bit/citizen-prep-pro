@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { isClassUnlocked, FREE_CLASS_LIMIT } from '@/lib/classAccess';
+import { decideClassPageAccess } from '@/lib/classAccess';
 
 export default function ClassDetailPage() {
     const { id } = useParams();
@@ -19,29 +19,18 @@ export default function ClassDetailPage() {
     const { user } = useAuth();
     const { tier, loading: tierLoading } = useSubscription();
 
-    const { data: classData, loading: detailLoading, error } = useClassDetail(id);
     const { classes, progress, ready: parcoursReady } = useParcours();
     const { t } = useLanguage();
 
-    const [showGate, setShowGate] = useState(false);
-    const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
-    const [gateLabel, setGateLabel] = useState('');
-
-    // ── Tier enforcement: shared rule (lib/classAccess) ──
-    // Standard keeps this page's historical rule: previous class completed,
-    // no minimum score (standardMinPrevScore: 0).
-    useEffect(() => {
-        if (tierLoading || !classData || !parcoursReady) return;
-        if (isClassUnlocked(tier, classData, classes, progress, { standardMinPrevScore: 0 })) return;
-
-        const n = String(classData.class_number);
-        const beyondFree = tier === 'free' && classData.class_number > FREE_CLASS_LIMIT;
-        setGateLabel(beyondFree
-            ? t('classDetail.gate.locked').replace('{n}', n).replace('{title}', classData.title)
-            : t('classDetail.gate.finishPrevious').replace('{n}', n));
-        setGateTier('standard');
-        setShowGate(true);
-    }, [tierLoading, tier, classData, classes, progress, parcoursReady, t]);
+    // ── Access first (lib/classAccess), then content ──
+    // The lesson is only requested once access is granted, and nothing of it
+    // renders under the gate. Standard keeps this page's rule (previous class
+    // completed, no minimum score).
+    const access = tierLoading || !parcoursReady
+        ? null
+        : decideClassPageAccess(tier, id, classes, progress);
+    const { data: classData, loading: detailLoading, error } =
+        useClassDetail(access?.status === 'allowed' ? id : undefined);
 
     const renderInline = (text: string) => {
         const parts = text.split(/(\*\*.*?\*\*)/g);
@@ -106,7 +95,33 @@ export default function ClassDetailPage() {
         }).filter(Boolean);
     };
 
-    if (detailLoading || tierLoading) {
+    if (access?.status === 'denied') {
+        const parcoursClass = classes.find(c => c.id === id);
+        const n = String(access.classNumber ?? parcoursClass?.class_number ?? '');
+        const label = access.reason === 'beyond_free'
+            ? t('classDetail.gate.locked').replace('{n}', n).replace('{title}', parcoursClass?.title ?? '')
+            : access.reason === 'finish_previous'
+                ? t('classDetail.gate.finishPrevious').replace('{n}', n)
+                : t('quiz.gate.feature.classes');
+        return (
+            <div className="min-h-screen bg-white flex flex-col">
+                <header className="sticky top-0 z-50 bg-white border-b border-gray-100 h-14 flex items-center px-4 shadow-sm">
+                    <button onClick={() => navigate('/parcours')} className="p-2 mr-2 text-gray-400 hover:text-[#0055A4] transition-colors" aria-label={t('quiz.gate.back')}>
+                        <ArrowLeft className="w-5 h-5" />
+                    </button>
+                </header>
+                <SubscriptionGate
+                    open
+                    onOpenChange={(open) => { if (!open) navigate('/parcours'); }}
+                    requiredTier="standard"
+                    featureLabel={label}
+                    context="classes"
+                />
+            </div>
+        );
+    }
+
+    if (!access || detailLoading || tierLoading) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-white">
                 <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#0055A4] border-t-transparent" />
@@ -245,15 +260,6 @@ export default function ClassDetailPage() {
                 )}
             </div>
 
-            <SubscriptionGate
-                open={showGate}
-                onOpenChange={(open) => {
-                    setShowGate(open);
-                    if (!open) navigate('/parcours');
-                }}
-                requiredTier={gateTier}
-                featureLabel={gateLabel}
-            />
         </div>
     );
 }
