@@ -156,16 +156,18 @@ export default function PlanCard({
           </Button>
         )}
 
-        {monthly && (
-          <p className="w-full text-sm text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeStopsMonthly')}</p>
-        )}
-
         {(monthly || kind === 'pass') && (
-          <Button onClick={() => onCheckout({ level: 'complet', offer: 'lifetime' })} disabled={!!busyOffer} variant="outline"
-            className={`${BTN} border-violet-300 text-violet-700 hover:bg-violet-50`}>
-            {spinner('lifetime') ?? <InfinityIcon className="h-4 w-4" />}
-            {t('settings.plan.buyLifetime').replace('{price}', lifetimePrice)}
-          </Button>
+          // The note belongs to the lifetime purchase only, so it sits under that button.
+          <div className="flex flex-col gap-1.5">
+            <Button onClick={() => onCheckout({ level: 'complet', offer: 'lifetime' })} disabled={!!busyOffer} variant="outline"
+              className={`${BTN} border-violet-300 text-violet-700 hover:bg-violet-50`}>
+              {spinner('lifetime') ?? <InfinityIcon className="h-4 w-4" />}
+              {t('settings.plan.buyLifetime').replace('{price}', lifetimePrice)}
+            </Button>
+            {monthly && (
+              <p className="text-xs text-[var(--dash-text-muted)] sm:max-w-[18rem]">{t('settings.plan.lifetimeStopsMonthly')}</p>
+            )}
+          </div>
         )}
 
         {monthly && !noCustomer && (
