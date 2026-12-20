@@ -5,7 +5,8 @@ import {
   getAuthedUser, rateLimit, readJson, isAllowedReturnUrl,
 } from './shared.ts';
 import { billingConfigFromEnv } from './billing.ts';
-import { handlePortal, type PortalDeps, type PortalSub } from './handler.ts';
+import { handlePortal, oneAccessRow, type PortalDeps, type PortalSub, requestFromBody } from './handler.ts';
+import { portalPricesFromEnv } from './plans.ts';
 
 const DEFAULT_RETURN_URL = 'https://gocivique.fr/settings';
 
@@ -32,24 +33,38 @@ serve(async (req) => {
     const ipLimit = await rateLimit(supabase, `portal:ip:${clientIp(req)}`, 60, 900);
     if (!ipLimit.allowed) return tooMany(req, ipLimit.retryAfter);
 
-    const body = await readJson<{ action?: unknown; return_url?: unknown; tier?: unknown }>(req, 2_000);
-    if (!body) return json(req, { error: 'Requête invalide' }, 400);
-    const action = typeof body.action === 'string' ? body.action : '';
-    const tier = typeof body.tier === 'string' ? body.tier : undefined;
-    const returnUrl = isAllowedReturnUrl(body.return_url) ? (body.return_url as string) : DEFAULT_RETURN_URL;
+    const body = await readJson<Record<string, unknown>>(req, 2_000);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(req, { error: 'Requête invalide' }, 400);
+    // Only action / tier / level / return_url are read; a client exam_date is ignored
+    // (sync_exam_date reads user_profile.exam_date itself).
+    const { action, tier, level, return_url } = requestFromBody(body);
+    const returnUrl = isAllowedReturnUrl(return_url) ? (return_url as string) : DEFAULT_RETURN_URL;
 
     const config = billingConfigFromEnv((n) => Deno.env.get(n));
 
+    // Every DB read throws on error: the catch below answers a generic 500.
     const deps: PortalDeps = {
       config,
+      prices: portalPricesFromEnv((n) => Deno.env.get(n), config),
+      now: () => new Date(),
       async getProfile(userId) {
         const { data, error } = await supabase
           .from('profiles')
-          .select('stripe_customer_id, subscription_tier')
+          .select('stripe_customer_id, subscription_tier, email, display_name')
           .eq('id', userId)
           .maybeSingle();
         if (error) throw new Error(`getProfile: ${JSON.stringify(error)}`);
         return data;
+      },
+      async getCurrentAccess(userId) {
+        const { data, error } = await supabase.rpc('current_access', { p_user: userId });
+        if (error) throw new Error(`current_access: ${JSON.stringify(error)}`);
+        return oneAccessRow(data);
+      },
+      async getExamDate(userId) {
+        const { data, error } = await supabase.from('user_profile').select('exam_date').eq('user_id', userId).maybeSingle();
+        if (error) throw new Error(`getExamDate: ${JSON.stringify(error)}`);
+        return data?.exam_date ?? null; // parsed (strictly) by the handler
       },
       async listSubscriptions(customerId) {
         const out: PortalSub[] = [];
@@ -62,9 +77,12 @@ serve(async (req) => {
             created: s.created,
             itemId: item?.id ?? null,
             priceId: item?.price?.id ?? null,
+            interval: item?.price?.recurring?.interval ?? null,
+            cancelAt: s.cancel_at ?? null,
             cancelAtPeriodEnd: s.cancel_at_period_end,
             currentPeriodEnd: s.current_period_end ?? null,
             trialEnd: s.trial_end ?? null,
+            metadata: (s.metadata ?? {}) as Record<string, string>,
           });
         }
         return out;
@@ -73,25 +91,25 @@ serve(async (req) => {
         const session = await stripe.billingPortal.sessions.create({ customer: customerId, return_url: url });
         return session.url;
       },
-      async setCancelAtPeriodEnd(subscriptionId) {
-        await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: true });
+      async updateSubscription(subscriptionId, params) {
+        // sync_exam_date: { cancel_at: number | '' ('' clears it), proration_behavior: 'none',
+        //   metadata: { gocivique_cancel_at_applied: '1' } }, or the marker alone { metadata };
+        // cancel: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } }.
+        await stripe.subscriptions.update(subscriptionId, params as Stripe.SubscriptionUpdateParams);
       },
-      async priceIdFor(t) {
-        const envPrice = Deno.env.get(t === 'premium' ? 'STRIPE_PREMIUM_PRICE_ID' : 'STRIPE_STANDARD_PRICE_ID');
-        if (envPrice) return envPrice;
-        const product = await stripe.products.retrieve(t === 'premium' ? config.premiumProductId : config.standardProductId);
-        return idOf(product.default_price);
-      },
-      async changeSubscriptionPrice(subscriptionId, itemId, priceId) {
-        const updated = await stripe.subscriptions.update(subscriptionId, {
-          items: [{ id: itemId, price: priceId }],
-          proration_behavior: 'create_prorations',
+      // Best effort, like stripe-webhook's sendEmail: the caller logs a failure.
+      async sendEmail(type, data) {
+        const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/send-email`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` },
+          body: JSON.stringify({ type, data }),
         });
-        return updated.status;
+        if (!res.ok) throw new Error(`send-email ${res.status}`);
       },
+      log: (m) => console.error(m),
     };
 
-    const result = await handlePortal({ userId: user.id, action, returnUrl, tier }, deps);
+    const result = await handlePortal({ userId: user.id, action, returnUrl, tier, level }, deps);
     return json(req, result.body, result.status);
   } catch (err) {
     console.error('stripe-portal error:', err);
