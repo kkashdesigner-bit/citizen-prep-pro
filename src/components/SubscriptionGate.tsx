@@ -8,7 +8,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { setPendingCheckout, startCheckout } from '@/lib/checkout';
+import { setPendingCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 import { PLANS, type PlanKey } from '@/lib/plans';
 import { toast } from 'sonner';
 
@@ -49,6 +50,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
     const { isPremium, isStandardOrAbove } = useSubscription();
     const { profile } = useUserProfile();
     const [isProcessingPlan, setIsProcessingPlan] = useState<PlanKey | null>(null);
+    const checkout = useCheckout();
 
     // Honest urgency: the user's own prefecture date, never a manufactured clock.
     const examDays = (() => {
@@ -98,12 +100,10 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
         return;
       }
       setIsProcessingPlan(planKey);
-      try {
-        await startCheckout(planKey, { id: user.id, email: user.email });
-      } catch (err) {
-        toast.error(t('gate.checkoutError'));
-        console.error(err);
+      const outcome = await checkout(planKey, { id: user.id, email: user.email });
+      if (outcome !== 'leaving') {
         setIsProcessingPlan(null);
+        onOpenChange(false);
       }
     };
 

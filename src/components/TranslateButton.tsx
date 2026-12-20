@@ -7,7 +7,7 @@ import { useSubscription } from "@/hooks/useSubscription";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { startCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 
 import { supabase } from "@/integrations/supabase/client";
 
@@ -37,6 +37,7 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
   const [shown, setShown] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const checkout = useCheckout();
   const prevLangRef = useRef(language);
 
   // Reset shown state when navigating to a different question
@@ -130,12 +131,9 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
     }
 
     setIsProcessing(true);
-    try {
-      await startCheckout('premium', { id: user.id, email: user.email });
-    } catch (err) {
-      console.error(err);
-      toast.error("Erreur lors de l'activation de l'abonnement");
+    if ((await checkout('premium', { id: user.id, email: user.email })) !== 'leaving') {
       setIsProcessing(false);
+      setShowPopup(false);
     }
   };
 

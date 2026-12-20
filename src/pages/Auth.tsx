@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { getPendingCheckout, clearPendingCheckout, startCheckout } from '@/lib/checkout';
+import { getPendingCheckout, clearPendingCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 import SEOHead from '@/components/SEOHead';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,6 +36,7 @@ export default function Auth() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const checkout = useCheckout();
   const { profile } = useUserProfile();
 
   // A logged-out visitor who clicked a paid plan arrives here with a pending
@@ -54,14 +56,12 @@ export default function Auth() {
     const pendingTier = getPendingCheckout();
     if (pendingTier) {
       clearPendingCheckout();
-      supabase.auth.getUser().then(({ data }) => {
-        if (data.user) {
-          startCheckout(pendingTier, { id: data.user.id, email: data.user.email }).catch(() => {
-            navigate(defaultPath);
-          });
-        } else {
-          navigate(defaultPath);
-        }
+      supabase.auth.getUser().then(async ({ data }) => {
+        // Shared rules: paying users go to billing settings; failures toast.
+        const outcome = data.user
+          ? await checkout(pendingTier, { id: data.user.id, email: data.user.email })
+          : 'failed';
+        if (outcome === 'failed') navigate(defaultPath);
       });
       return;
     }

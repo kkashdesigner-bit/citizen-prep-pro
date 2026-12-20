@@ -8,7 +8,8 @@ import AnimatedSection from '@/components/AnimatedSection';
 import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
 import SubscriptionGate from '@/components/SubscriptionGate';
-import { startCheckout, setPendingCheckout } from '@/lib/checkout';
+import { setPendingCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 import { toast } from 'sonner';
 
 import { PRICE } from '@/lib/pricing';
@@ -24,6 +25,7 @@ export default function PricingSection() {
   const { tier: userTier, isLifetime } = useSubscription();
 
   const [showGate, setShowGate] = useState(false);
+  const checkout = useCheckout();
   const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
 
   // Feature comparison rows for Free vs Standard vs Premium
@@ -56,11 +58,7 @@ export default function PricingSection() {
       navigate('/auth');
       return;
     }
-    try {
-      await startCheckout('lifetime', user);
-    } catch (err: any) {
-      toast.error(err?.message || 'Erreur lors de la création de la session de paiement.');
-    }
+    await checkout('lifetime', user);
   };
 
   const isUserTier = (tierId: string) => user && userTier === tierId;

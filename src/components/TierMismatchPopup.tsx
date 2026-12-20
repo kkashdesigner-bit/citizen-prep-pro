@@ -7,7 +7,7 @@ import {
   AlertTriangle, ArrowRight, Crown, X as XIcon,
   Loader2, Lock, Sparkles
 } from 'lucide-react';
-import { startCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -69,6 +69,7 @@ export default function TierMismatchPopup({
   const { user } = useAuth();
   const { t } = useLanguage();
   const [isProcessing, setIsProcessing] = useState(false);
+  const checkout = useCheckout();
 
   const content = getContent(t, userTier, requiredTier, featureLabel);
   // A paying subscriber changes plan from billing settings, never through a
@@ -89,13 +90,7 @@ export default function TierMismatchPopup({
     }
 
     setIsProcessing(true);
-    try {
-      await startCheckout(requiredTier, { id: user.id, email: user.email });
-    } catch (err) {
-      toast.error(t('gate.checkoutError'));
-      console.error(err);
-      setIsProcessing(false);
-    }
+    if ((await checkout(requiredTier, { id: user.id, email: user.email })) !== 'leaving') setIsProcessing(false);
   };
 
   return (

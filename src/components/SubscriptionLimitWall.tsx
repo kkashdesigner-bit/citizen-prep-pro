@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
-import { startCheckout } from '@/lib/checkout';
+import { useCheckout } from '@/hooks/useCheckout';
 import { PLANS, type PlanKey } from '@/lib/plans';
 import { FREE_QUESTION_LIMIT } from '@/lib/pricing';
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,7 @@ export default function SubscriptionLimitWall() {
   const { uniqueQuestionsAnswered } = useSubscription();
   const [selectedPlan, setSelectedPlan] = useState<PlanKey>('lifetime');
   const [isProcessing, setIsProcessing] = useState(false);
+  const checkout = useCheckout();
 
   const plan = PLANS[selectedPlan];
   const limit = String(FREE_QUESTION_LIMIT);
@@ -37,13 +38,7 @@ export default function SubscriptionLimitWall() {
   const handleSubscribe = async () => {
     if (!user) return;
     setIsProcessing(true);
-    try {
-      await startCheckout(selectedPlan, { id: user.id, email: user.email });
-    } catch (err) {
-      toast.error(t('gate.checkoutError'));
-      console.error(err);
-      setIsProcessing(false);
-    }
+    if ((await checkout(selectedPlan, { id: user.id, email: user.email })) !== 'leaving') setIsProcessing(false);
   };
 
   const handleLogout = async () => {

@@ -4,8 +4,8 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 let mockUser: any = null;
 let tierSequence: string[] = [];
-const invokeMock = vi.fn(async () => ({ data: {}, error: null }));
-const toastSuccess = vi.fn();
+const invokeMock = vi.fn(async (..._args: any[]) => ({ data: {}, error: null }));
+const toastSuccess = vi.fn((..._args: any[]) => undefined);
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: mockUser, loading: false }) }));
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k, language: 'fr' }) }));

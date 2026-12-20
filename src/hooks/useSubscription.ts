@@ -1,81 +1,87 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
+import { resolveTier } from '@/lib/subscriptionTiers';
+import { FREE_QUESTION_LIMIT } from '@/lib/pricing';
 
 export type SubscriptionTier = 'free' | 'standard' | 'premium' | 'lifetime';
 
+/** Retry policy for reading the tier (exported for tests). */
+export const SUBSCRIPTION_RETRY = { attempts: 3, delayMs: 800 };
+
 export function useSubscription() {
   const { user, loading: authLoading } = useAuth();
-  const [tier, setTier] = useState<SubscriptionTier>('free');
+  const userId = user?.id ?? null;
+  const [state, setState] = useState<{ ownerId: string | null; tier: SubscriptionTier }>({ ownerId: null, tier: 'free' });
   const [uniqueQuestionsAnswered, setUniqueQuestionsAnswered] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
-      setTier('free');
+    if (!userId) {
+      setState({ ownerId: null, tier: 'free' });
       setUniqueQuestionsAnswered(0);
-      setLoading(false);
+      setFetching(false);
       return;
     }
 
+    let cancelled = false;
+    setFetching(true);
+
     const fetchSubscriptionData = async () => {
-      try {
-        const { data: profileData } = await supabase
+      // Read the tier, retrying on errors. On total failure keep the last
+      // known tier for this user instead of silently dropping to free.
+      let resolved: SubscriptionTier | null = null;
+      for (let i = 0; i < SUBSCRIPTION_RETRY.attempts && !cancelled; i++) {
+        const { data, error } = await supabase
           .from('profiles')
           .select('subscription_tier, is_subscribed')
-          .eq('id', user.id)
+          .eq('id', userId)
           .maybeSingle();
-
-        let resolvedTier: SubscriptionTier = 'free';
-        if (profileData) {
-          const t = profileData.subscription_tier;
-          if (t === 'lifetime') {
-            resolvedTier = 'lifetime';
-          } else if (t === 'premium') {
-            resolvedTier = 'premium';
-          } else if (t === 'standard') {
-            resolvedTier = 'standard';
-          } else if (t === 'tier_2') {
-            resolvedTier = 'premium';
-          } else if (t === 'tier_1') {
-            resolvedTier = 'standard';
-          } else if (profileData.is_subscribed) {
-            resolvedTier = 'standard';
-          }
-        }
-        setTier(resolvedTier);
-
-        // Fetch count of unique questions answered only if user is on free tier
-        if (resolvedTier === 'free') {
-          const { data: answeredData } = await supabase
-            .from('user_answers' as any)
-            .select('question_id')
-            .eq('user_id', user.id);
-
-          if (answeredData) {
-            const uniqueIds = new Set(answeredData.map((d: any) => d.question_id).filter(Boolean));
-            setUniqueQuestionsAnswered(uniqueIds.size);
-          } else {
-            setUniqueQuestionsAnswered(0);
-          }
-        } else {
-          setUniqueQuestionsAnswered(0);
-        }
-      } catch (err) {
-        console.error('Error fetching subscription data:', err);
-      } finally {
-        setLoading(false);
+        if (!error) { resolved = resolveTier(data); break; }
+        console.error('Error fetching subscription data:', error);
+        if (i < SUBSCRIPTION_RETRY.attempts - 1) await new Promise(r => setTimeout(r, SUBSCRIPTION_RETRY.delayMs));
       }
+      if (cancelled) return;
+
+      if (resolved) {
+        setState({ ownerId: userId, tier: resolved });
+      } else {
+        setState(prev => (prev.ownerId === userId ? prev : { ownerId: userId, tier: 'free' }));
+      }
+
+      const effective = resolved ?? 'free';
+      if (effective === 'free') {
+        const { data: answeredData } = await supabase
+          .from('user_answers' as any)
+          .select('question_id')
+          .eq('user_id', userId);
+        if (cancelled) return;
+        const uniqueIds = new Set((answeredData || []).map((d: any) => d.question_id).filter(Boolean));
+        setUniqueQuestionsAnswered(uniqueIds.size);
+      } else {
+        setUniqueQuestionsAnswered(0);
+      }
+      setFetching(false);
     };
 
-    fetchSubscriptionData();
-  }, [user, authLoading]);
+    fetchSubscriptionData().catch(err => {
+      console.error('Error fetching subscription data:', err);
+      if (!cancelled) setFetching(false);
+    });
+    return () => { cancelled = true; };
+  }, [userId, authLoading]);
+
+  // A different user than the one the tier belongs to → still loading, never
+  // show the previous account's tier.
+  const stale = !!userId && state.ownerId !== userId;
+  const tier: SubscriptionTier = stale ? 'free' : state.tier;
+  const loading = authLoading || fetching || stale;
 
   const isLifetime   = tier === 'lifetime';
   const isPremium    = tier === 'premium' || tier === 'lifetime';
   const isStandardOrAbove = tier === 'standard' || tier === 'premium' || tier === 'lifetime';
-  const isQuestionsLimitReached = tier === 'free' && uniqueQuestionsAnswered >= 220;
+  const isQuestionsLimitReached = !loading && tier === 'free' && uniqueQuestionsAnswered >= FREE_QUESTION_LIMIT;
 
   return {
     tier,

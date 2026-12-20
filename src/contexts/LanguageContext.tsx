@@ -7,6 +7,7 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'checkout.alreadyPaying': "Vous avez déjà une formule payante : changez de formule depuis la facturation.",
     'subsuccess.loginTitle': "Connectez-vous pour finaliser",
     'subsuccess.loginDesc': "Connectez-vous au compte utilisé pour le paiement afin de voir votre accès.",
     'subsuccess.loginCta': "Se connecter",
@@ -790,6 +791,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'checkout.alreadyPaying': "You already have a paid plan: change plan from billing.",
     'subsuccess.loginTitle': "Log in to finish",
     'subsuccess.loginDesc': "Log in with the account you paid with to see your access.",
     'subsuccess.loginCta': "Log in",
@@ -1567,6 +1569,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'checkout.alreadyPaying': "لديك بالفعل خطة مدفوعة: غيّر الخطة من صفحة الفوترة.",
     'subsuccess.loginTitle': "سجّل الدخول للإكمال",
     'subsuccess.loginDesc': "سجّل الدخول بالحساب الذي استخدمته للدفع لرؤية وصولك.",
     'subsuccess.loginCta': "تسجيل الدخول",
@@ -2344,6 +2347,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'checkout.alreadyPaying': "Ya tienes un plan de pago: cambia de plan desde la facturación.",
     'subsuccess.loginTitle': "Inicia sesión para terminar",
     'subsuccess.loginDesc': "Inicia sesión con la cuenta con la que pagaste para ver tu acceso.",
     'subsuccess.loginCta': "Iniciar sesión",
@@ -3121,6 +3125,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'checkout.alreadyPaying': "Já tem um plano pago: mude de plano a partir da faturação.",
     'subsuccess.loginTitle': "Inicie sessão para concluir",
     'subsuccess.loginDesc': "Inicie sessão com a conta com que pagou para ver o seu acesso.",
     'subsuccess.loginCta': "Iniciar sessão",
@@ -3898,6 +3903,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'checkout.alreadyPaying': "您已有付费方案：请在账单页面更换方案。",
     'subsuccess.loginTitle': "登录以完成",
     'subsuccess.loginDesc': "请使用付款时的账户登录，查看您的访问权限。",
     'subsuccess.loginCta': "登录",
@@ -4675,6 +4681,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'checkout.alreadyPaying': "Zaten ücretli bir planınız var: planı faturalandırmadan değiştirin.",
     'subsuccess.loginTitle': "Tamamlamak için giriş yapın",
     'subsuccess.loginDesc': "Erişiminizi görmek için ödeme yaptığınız hesapla giriş yapın.",
     'subsuccess.loginCta': "Giriş yap",

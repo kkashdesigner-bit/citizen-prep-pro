@@ -5,11 +5,29 @@
 // payment links (which charge immediately and don't support trials).
 
 import { supabase } from '@/integrations/supabase/client';
+import { resolveTier } from '@/lib/subscriptionTiers';
+import type { SubscriptionTier } from '@/hooks/useSubscription';
 
 export type CheckoutTier = 'standard' | 'premium' | 'lifetime';
 
-/** localStorage key holding the tier a logged-out user wanted to buy. */
+/** localStorage key holding the tier a logged-out user wanted to buy (+ timestamp). */
 export const PENDING_CHECKOUT_KEY = 'pending_checkout_tier';
+
+/** A pending checkout intent is only resumed within this window. */
+export const PENDING_CHECKOUT_TTL_MS = 30 * 60 * 1000;
+
+export type CheckoutResult = 'redirected' | 'already_paying';
+
+/** Current tier from the account (server-written). Throws if it can't be read. */
+export async function fetchCurrentTier(userId: string): Promise<SubscriptionTier> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('subscription_tier')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'profile lookup failed');
+  return resolveTier(data as { subscription_tier?: string | null } | null);
+}
 
 /** localStorage key read by SubscriptionSuccess to confirm the tier after payment. */
 export const PENDING_SUBSCRIPTION_KEY = 'pending_subscription_tier';
@@ -24,11 +42,15 @@ const SUPABASE_ANON_KEY =
 type CheckoutUser = { id: string; email?: string | null };
 
 /**
- * Redirect to Stripe Checkout with a 3-day free trial.
- * Creates a Checkout Session via the Edge Function (server-side) so the
- * trial_period_days is authoritative and cannot be bypassed.
+ * Redirect to Stripe Checkout (subscriptions carry the server-side trial).
+ * A user who already pays (any paid tier, lifetime included) is never sent to
+ * a second checkout: the caller sends them to billing settings instead
+ * ('already_paying'). Changing plan is a server action (stripe-portal).
  */
-export async function startCheckout(tier: CheckoutTier, user: CheckoutUser): Promise<void> {
+export async function startCheckout(tier: CheckoutTier, user: CheckoutUser): Promise<CheckoutResult> {
+  const current = await fetchCurrentTier(user.id);
+  if (current !== 'free') return 'already_paying';
+
   localStorage.setItem(PENDING_SUBSCRIPTION_KEY, tier);
 
   // Get the live access token from the current Supabase session
@@ -58,17 +80,29 @@ export async function startCheckout(tier: CheckoutTier, user: CheckoutUser): Pro
   }
 
   window.location.href = data.url;
+  return 'redirected';
 }
 
 /** Remember which tier a logged-out user wanted, so we can resume after auth. */
 export function setPendingCheckout(tier: CheckoutTier): void {
-  localStorage.setItem(PENDING_CHECKOUT_KEY, tier);
+  localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ tier, at: Date.now() }));
 }
 
-/** Return (without clearing) any pending checkout tier. */
+/**
+ * Return (without clearing) a pending checkout tier set less than 30 minutes
+ * ago. Expired or malformed entries are cleared.
+ */
 export function getPendingCheckout(): CheckoutTier | null {
-  const t = localStorage.getItem(PENDING_CHECKOUT_KEY);
-  return t === 'standard' || t === 'premium' || t === 'lifetime' ? t : null;
+  const raw = localStorage.getItem(PENDING_CHECKOUT_KEY);
+  if (!raw) return null;
+  try {
+    const { tier, at } = JSON.parse(raw) as { tier?: string; at?: number };
+    const valid = (tier === 'standard' || tier === 'premium' || tier === 'lifetime')
+      && typeof at === 'number' && Date.now() - at <= PENDING_CHECKOUT_TTL_MS;
+    if (valid) return tier as CheckoutTier;
+  } catch { /* old or malformed entry */ }
+  localStorage.removeItem(PENDING_CHECKOUT_KEY);
+  return null;
 }
 
 export function clearPendingCheckout(): void {
