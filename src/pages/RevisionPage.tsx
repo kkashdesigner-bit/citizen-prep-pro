@@ -41,7 +41,7 @@ export default function RevisionPage() {
         .select('question_id, category, is_correct')
         .eq('user_id', user.id);
       if (cancelled) return;
-      const rows = (data || []) as { question_id: number | null; category: string | null; is_correct: boolean }[];
+      const rows = (data || []) as unknown as { question_id: number | null; category: string | null; is_correct: boolean }[];
       const correct = new Set(rows.filter(r => r.is_correct && r.question_id != null).map(r => r.question_id));
       const sets: Record<string, Set<number>> = {};
       for (const r of rows) {

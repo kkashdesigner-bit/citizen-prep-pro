@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getPendingCheckout, clearPendingCheckout } from '@/lib/checkout';
 import { useCheckout } from '@/hooks/useCheckout';
