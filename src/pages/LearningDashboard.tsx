@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useUserProfile } from '@/hooks/useUserProfile';
+import { saveExamDate } from '@/lib/examDate';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import LearnSidebar from '@/components/learn/LearnSidebar';
@@ -174,7 +175,7 @@ export default function LearningDashboard() {
               <JourJBand
                 examDate={userProfile?.exam_date ?? null}
                 readiness={readinessPercent}
-                onSaveDate={async (d) => { await saveProfile({ exam_date: d }); }}
+                onSaveDate={async (d) => { await saveExamDate(d, saveProfile); }}
               />
 
               {/* First-steps checklist (new users; self-dismissing) */}

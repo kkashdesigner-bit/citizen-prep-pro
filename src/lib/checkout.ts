@@ -12,6 +12,9 @@ import { track } from '@/lib/analytics';
 import { resolveTier } from '@/lib/subscriptionTiers';
 import type { Level } from '@/lib/pricing';
 
+// Billing sync for exam-date changes lives with the exam-date save helper.
+export { syncExamDate } from '@/lib/examDate';
+
 export type CheckoutOffer = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'upgrade_pass';
 
 /** What the user chose to buy. Lifetime is always Complet. */

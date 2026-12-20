@@ -52,30 +52,31 @@ export function useUserProfile() {
     fetchProfile();
   }, [authLoading, fetchProfile]);
 
-  const saveProfile = useCallback(async (updates: Partial<Omit<UserProfile, 'id' | 'user_id' | 'created_at' | 'updated_at'>>) => {
-    if (!user) return;
-    const { data: existing } = await (supabase as any)
+  /** Save profile fields. Returns false (and keeps the current profile) when the write fails. */
+  const saveProfile = useCallback(async (updates: Partial<Omit<UserProfile, 'id' | 'user_id' | 'created_at' | 'updated_at'>>): Promise<boolean> => {
+    if (!user) return false;
+    const { data: existing, error: readError } = await (supabase as any)
       .from('user_profile')
       .select('id')
       .eq('user_id', user.id)
       .maybeSingle();
+    if (readError) return false;
 
-    if (existing) {
-      const { data } = await (supabase as any)
-        .from('user_profile')
-        .update(updates)
-        .eq('user_id', user.id)
-        .select()
-        .single();
-      setProfile(data as unknown as UserProfile);
-    } else {
-      const { data } = await (supabase as any)
-        .from('user_profile')
-        .insert({ user_id: user.id, ...updates })
-        .select()
-        .single();
-      setProfile(data as unknown as UserProfile);
-    }
+    const { data, error } = existing
+      ? await (supabase as any)
+          .from('user_profile')
+          .update(updates)
+          .eq('user_id', user.id)
+          .select()
+          .single()
+      : await (supabase as any)
+          .from('user_profile')
+          .insert({ user_id: user.id, ...updates })
+          .select()
+          .single();
+    if (error || !data) return false;
+    setProfile(data as unknown as UserProfile);
+    return true;
   }, [user]);
 
   return { profile, loading, saveProfile, refetch: fetchProfile };
