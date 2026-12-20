@@ -1,0 +1,251 @@
+import { eq, is } from '../_test/assert.ts';
+import {
+  type ExistingGrant,
+  grantFromCheckoutPayment,
+  grantFromInvoice,
+  type InvoiceLite,
+  invoiceSubscriptionLine,
+  invoiceSubscriptionId,
+  type PriceMap,
+  priceMapFromEnv,
+  refundPlan,
+  sameLevelLatestEnd,
+  upgradeRows,
+} from './grants.ts';
+
+const D = (s: string) => new Date(s);
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const unix = (s: string) => Date.parse(s) / 1000;
+
+const NOW = D('2026-12-20T10:00:00Z');
+
+const session = (meta: Record<string, string>, extra: Record<string, unknown> = {}) => ({
+  id: 'cs_1', amount_total: 2999, payment_intent: 'pi_1', metadata: meta, ...extra,
+});
+
+// ── grantFromCheckoutPayment ─────────────────────────────────────
+Deno.test('complet pass_3m with no existing access → now .. now + 3 months, ref = payment_intent', () => {
+  const g = grantFromCheckoutPayment(session({ level: 'complet', offer: 'pass_3m' }), null, NOW)!;
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref],
+    ['complet', 'pass_3m', '2026-12-20T10:00:00.000Z', '2027-03-20T10:00:00.000Z', 2999, 'pi_1']);
+});
+
+Deno.test('pass stacks after an existing same-level end', () => {
+  const g = grantFromCheckoutPayment(session({ level: 'complet', offer: 'pass_3m' }), D('2027-01-10T10:00:00Z'), NOW)!;
+  eq([iso(g.starts_at), iso(g.ends_at)], ['2027-01-10T10:00:00.000Z', '2027-04-10T10:00:00.000Z']);
+});
+
+Deno.test('an existing end in the past does not delay the pass', () => {
+  const g = grantFromCheckoutPayment(session({ level: 'essentiel', offer: 'pass_exam' }), D('2026-12-01T00:00:00Z'), NOW)!;
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at)],
+    ['essentiel', 'pass_exam', '2026-12-20T10:00:00.000Z', '2027-06-20T10:00:00.000Z']);
+});
+
+Deno.test('lifetime → complet, starts now, never ends (level metadata ignored)', () => {
+  const g = grantFromCheckoutPayment(session({ level: 'essentiel', offer: 'lifetime' }, { amount_total: 6999 }), null, NOW)!;
+  eq([g.level, g.source, iso(g.starts_at), g.ends_at, g.amount_cents], ['complet', 'lifetime', iso(NOW), null, 6999]);
+});
+
+Deno.test('extension stacks after an existing end, one month', () => {
+  const g = grantFromCheckoutPayment(
+    session({ level: 'essentiel', offer: 'extension' }, { amount_total: 999 }), D('2027-02-15T08:00:00Z'), NOW)!;
+  eq([g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents],
+    ['extension', '2027-02-15T08:00:00.000Z', '2027-03-15T08:00:00.000Z', 999]);
+});
+
+Deno.test('stripe_ref: payment_intent object id, else cs:<session id>', () => {
+  is(grantFromCheckoutPayment(session({ level: 'complet', offer: 'pass_3m' }, { payment_intent: { id: 'pi_obj' } }), null, NOW)!.stripe_ref, 'pi_obj');
+  is(grantFromCheckoutPayment(session({ level: 'complet', offer: 'pass_3m' }, { payment_intent: null }), null, NOW)!.stripe_ref, 'cs:cs_1');
+});
+
+Deno.test('unknown, missing, monthly or upgrade_pass offer → null; pass without a valid level → null', () => {
+  for (const meta of [{ level: 'complet', offer: 'bogus' }, { level: 'complet' }, { level: 'complet', offer: 'monthly' },
+    { level: 'complet', offer: 'upgrade_pass' }, { offer: 'pass_3m' }, { level: 'gold', offer: 'pass_exam' }, { level: 'premium', offer: 'extension' }]) {
+    is(grantFromCheckoutPayment(session(meta as Record<string, string>), null, NOW), null, JSON.stringify(meta));
+  }
+  is(grantFromCheckoutPayment({ id: 'cs_x', amount_total: 100, payment_intent: 'pi', metadata: null }, null, NOW), null, 'no metadata');
+});
+
+Deno.test('a missing amount_total is recorded as 0, never negative', () => {
+  is(grantFromCheckoutPayment(session({ level: 'complet', offer: 'pass_3m' }, { amount_total: null }), null, NOW)!.amount_cents, 0);
+});
+
+// ── grantFromInvoice ─────────────────────────────────────────────
+const MAP: PriceMap = {
+  price_ess_monthly: { level: 'essentiel', source: 'monthly' },
+  price_com_monthly: { level: 'complet', source: 'monthly' },
+  prod_standard: { level: 'essentiel', source: 'legacy' },
+  prod_premium: { level: 'complet', source: 'legacy' },
+};
+
+// Old (2023-10-16) invoice shape: the fallback path.
+const invoice = (price: { id: string; product: string }, start: string, end: string, extra: Partial<InvoiceLite> = {}): InvoiceLite => ({
+  id: 'in_1', amount_paid: 799, subscription: 'sub_1',
+  lines: { data: [{ type: 'subscription', subscription: 'sub_1', price, period: { start: unix(start), end: unix(end) } }] },
+  ...extra,
+});
+
+Deno.test('invoice period capped by subscription.cancel_at', () => {
+  const g = grantFromInvoice(invoice({ id: 'price_ess_monthly', product: 'prod_v2' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'),
+    { id: 'sub_1', cancel_at: unix('2027-01-20T00:00:00Z') }, MAP)!;
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref],
+    ['essentiel', 'monthly', '2027-01-01T00:00:00.000Z', '2027-01-20T00:00:00.000Z', 799, 'in_1']);
+});
+
+Deno.test('invoice without cancel_at → the full period', () => {
+  const g = grantFromInvoice(invoice({ id: 'price_com_monthly', product: 'prod_v2' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'),
+    { id: 'sub_1', cancel_at: null }, MAP)!;
+  eq([g.level, iso(g.ends_at)], ['complet', '2027-02-01T00:00:00.000Z']);
+});
+
+Deno.test('old STANDARD product (any price id) → essentiel legacy; old PREMIUM → complet legacy', () => {
+  const s = grantFromInvoice(invoice({ id: 'price_old_std', product: 'prod_standard' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z',
+    { amount_paid: 699 }), { id: 'sub_1', cancel_at: null }, MAP)!;
+  eq([s.level, s.source, s.amount_cents], ['essentiel', 'legacy', 699]);
+  const p = grantFromInvoice(invoice({ id: 'price_old_pre', product: 'prod_premium' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'),
+    { id: 'sub_1', cancel_at: null }, MAP)!;
+  eq([p.level, p.source], ['complet', 'legacy']);
+});
+
+Deno.test('trialing invoice with amount_paid 0 → grant with amount 0 over the trial period', () => {
+  const g = grantFromInvoice(invoice({ id: 'price_ess_monthly', product: 'prod_v2' }, '2026-12-20T10:00:00Z', '2026-12-23T10:00:00Z',
+    { amount_paid: 0 }), { id: 'sub_1', cancel_at: null }, MAP)!;
+  eq([g.amount_cents, iso(g.starts_at), iso(g.ends_at)], [0, '2026-12-20T10:00:00.000Z', '2026-12-23T10:00:00.000Z']);
+});
+
+Deno.test('unknown price → null; cancel_at at or before the period start → null', () => {
+  is(grantFromInvoice(invoice({ id: 'price_x', product: 'prod_x' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'),
+    { id: 'sub_1', cancel_at: null }, MAP), null);
+  is(invoiceSubscriptionLine(invoice({ id: 'price_x', product: 'prod_x' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'), MAP), null);
+  is(grantFromInvoice(invoice({ id: 'price_ess_monthly', product: 'p' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'),
+    { id: 'sub_1', cancel_at: unix('2027-01-01T00:00:00Z') }, MAP), null);
+});
+
+Deno.test('proration / one-off lines are ignored; the subscription line is used', () => {
+  const inv: InvoiceLite = {
+    id: 'in_2', amount_paid: 1199, subscription: 'sub_1',
+    lines: { data: [
+      { type: 'invoiceitem', price: { id: 'price_com_monthly', product: 'p' }, period: { start: 1, end: 2 } },
+      { type: 'subscription', subscription: 'sub_1', price: { id: 'price_com_monthly', product: 'p' },
+        period: { start: unix('2027-03-01T00:00:00Z'), end: unix('2027-04-01T00:00:00Z') } },
+    ] },
+  };
+  eq(iso(grantFromInvoice(inv, { id: 'sub_1', cancel_at: null }, MAP)!.starts_at), '2027-03-01T00:00:00.000Z');
+});
+
+Deno.test('priceMapFromEnv: v2 monthly prices + old STANDARD/PREMIUM products and optional legacy price ids', () => {
+  const env: Record<string, string> = {
+    STRIPE_ESSENTIEL_MONTHLY_PRICE_ID: 'price_e', STRIPE_COMPLET_MONTHLY_PRICE_ID: 'price_c',
+    STRIPE_STANDARD_PRICE_ID: 'price_std', STRIPE_YEARLY_PRICE_ID: 'price_y',
+  };
+  const m = priceMapFromEnv((n) => env[n], { standardProductId: 'prod_s', premiumProductId: 'prod_p' });
+  eq(m, {
+    price_e: { level: 'essentiel', source: 'monthly' },
+    price_c: { level: 'complet', source: 'monthly' },
+    prod_s: { level: 'essentiel', source: 'legacy' },
+    prod_p: { level: 'complet', source: 'legacy' },
+    price_std: { level: 'essentiel', source: 'legacy' },
+    price_y: { level: 'essentiel', source: 'legacy' },
+  });
+});
+
+// ── upgradeRows ─────────────────────────────────────────────────
+const row = (id: string, extra: Partial<ExistingGrant>): ExistingGrant => ({
+  id, user_id: 'u1', level: 'essentiel', source: 'pass_3m', starts_at: D('2026-12-01T00:00:00Z'),
+  ends_at: D('2027-03-01T00:00:00Z'), revoked_at: null, stripe_ref: `ref_${id}`, ...extra,
+});
+
+Deno.test('upgradeRows touches only essentiel pass/extension rows ending after now', () => {
+  const r = upgradeRows([
+    row('complet', { level: 'complet' }),
+    row('monthly', { source: 'monthly' }),
+    row('legacy', { source: 'legacy' }),
+    row('revoked', { revoked_at: D('2026-12-10T00:00:00Z') }),
+    row('expired', { starts_at: D('2026-09-01T00:00:00Z'), ends_at: D('2026-12-01T00:00:00Z') }),
+    row('lifetime', { level: 'complet', source: 'lifetime', ends_at: null }),
+  ], NOW, 'pi_up', 1000);
+  eq(r, { updates: [], inserts: [] });
+});
+
+Deno.test('upgradeRows: a started row is split, a future row is revoked and copied; first insert carries the amount', () => {
+  const r = upgradeRows([
+    row('future', { source: 'extension', starts_at: D('2027-03-01T00:00:00Z'), ends_at: D('2027-04-01T00:00:00Z') }),
+    row('started', {}),
+  ], NOW, 'pi_up', 1234);
+  eq(r.updates.map((u) => ({ id: u.id, ends_at: iso(u.ends_at ?? null), revoked_at: iso(u.revoked_at ?? null) })), [
+    { id: 'started', ends_at: iso(NOW), revoked_at: null },
+    { id: 'future', ends_at: null, revoked_at: iso(NOW) },
+  ]);
+  eq(r.inserts.map((g) => [g.user_id, g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref]), [
+    ['u1', 'complet', 'pass_3m', iso(NOW), '2027-03-01T00:00:00.000Z', 1234, 'pi_up:started'],
+    ['u1', 'complet', 'extension', '2027-03-01T00:00:00.000Z', '2027-04-01T00:00:00.000Z', 0, 'pi_up:future'],
+  ]);
+});
+
+Deno.test('upgradeRows: a row starting exactly now is treated as future (no zero-length row)', () => {
+  const r = upgradeRows([row('edge', { starts_at: NOW })], NOW, 'pi_up', 500);
+  eq(r.updates.map((u) => [u.id, iso(u.revoked_at ?? null)]), [['edge', iso(NOW)]]);
+  eq(r.inserts.map((g) => [iso(g.starts_at), g.amount_cents]), [[iso(NOW), 500]]);
+});
+
+// ── clover (2026-01-28) invoice shape: the primary path ──────────
+const cloverInvoice = (price: string, product: string, start: string, end: string, extra: Record<string, unknown> = {}): InvoiceLite => ({
+  id: 'in_c', amount_paid: 799,
+  parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_c' } },
+  lines: { data: [
+    { parent: { type: 'invoice_item_details', subscription_item_details: null }, pricing: { price_details: { price: 'price_x', product: 'prod_x' } },
+      period: { start: 1, end: 2 } },
+    { parent: { type: 'subscription_item_details', subscription_item_details: { subscription: 'sub_c' } },
+      pricing: { type: 'price_details', price_details: { price, product } }, period: { start: unix(start), end: unix(end) } },
+  ] },
+  ...extra,
+} as InvoiceLite);
+
+Deno.test('clover invoice: subscription from parent.subscription_details, price from pricing.price_details', () => {
+  const inv = cloverInvoice('price_com_monthly', 'prod_v2', '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z');
+  is(invoiceSubscriptionId(inv), 'sub_c');
+  const g = grantFromInvoice(inv, { id: 'sub_c', cancel_at: null }, MAP)!;
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.stripe_ref], ['complet', 'monthly', '2027-01-01T00:00:00.000Z', '2027-02-01T00:00:00.000Z', 'in_c']);
+  const legacy = grantFromInvoice(cloverInvoice('price_old', 'prod_standard', '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z'), { id: 'sub_c', cancel_at: null }, MAP)!;
+  eq([legacy.level, legacy.source], ['essentiel', 'legacy']);
+  is(invoiceSubscriptionId(invoice({ id: 'p', product: 'q' }, '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z')), 'sub_1', 'old shape fallback');
+});
+
+// ── sameLevelLatestEnd ──────────────────────────────────────────
+Deno.test('sameLevelLatestEnd ignores the legacy-sub backfill, revoked and other-level rows', () => {
+  const end = sameLevelLatestEnd([
+    row('bf', { source: 'legacy', stripe_ref: 'legacy-sub-u1', ends_at: D('2027-01-25T00:00:00Z') }),
+    row('rev', { ends_at: D('2027-06-01T00:00:00Z'), revoked_at: D('2026-12-10T00:00:00Z') }),
+    row('com', { level: 'complet', ends_at: D('2027-07-01T00:00:00Z') }),
+    row('p', { ends_at: D('2027-01-10T00:00:00Z') }),
+  ], 'essentiel', NOW);
+  is(iso(end), '2027-01-10T00:00:00.000Z');
+});
+
+// ── refundPlan ──────────────────────────────────────────────────
+Deno.test('refundPlan: upgrade refund restores a cut original and un-revokes a future one', () => {
+  const grants: ExistingGrant[] = [
+    row('started', { ends_at: NOW, stripe_ref: 'pi_a' }),
+    row('future', { starts_at: D('2027-03-01T00:00:00Z'), ends_at: D('2027-04-01T00:00:00Z'), revoked_at: NOW, stripe_ref: 'pi_b' }),
+    row('c1', { level: 'complet', starts_at: NOW, ends_at: D('2027-03-01T00:00:00Z'), stripe_ref: 'pi_up:started' }),
+    row('c2', { level: 'complet', starts_at: D('2027-03-01T00:00:00Z'), ends_at: D('2027-04-01T00:00:00Z'), stripe_ref: 'pi_up:future' }),
+  ];
+  const p = refundPlan(grants, 'pi_up', null);
+  eq(p.revoke, ['c1', 'c2']);
+  eq(p.restore.map((r) => [r.id, iso(r.ends_at ?? null), r.unrevoke ?? false]),
+    [['started', '2027-03-01T00:00:00.000Z', false], ['future', null, true]]);
+  // Copies already revoked (retry, dispute after refund): nothing to do.
+  const again = refundPlan(grants.map((g) => g.id.startsWith('c') ? { ...g, revoked_at: NOW } : g), 'pi_up', null);
+  eq([again.matched.length, again.revoke, again.restore], [2, [], []]);
+});
+
+Deno.test('refundPlan: refund of an original pass covers its upgrade copies; invoice ref matches; nothing else', () => {
+  const grants: ExistingGrant[] = [
+    row('ess', { ends_at: NOW, stripe_ref: 'pi_ess' }),
+    row('cp', { level: 'complet', starts_at: NOW, stripe_ref: 'pi_up:ess' }),
+    row('m', { source: 'monthly', stripe_ref: 'in_1' }),
+  ];
+  eq(refundPlan(grants, 'pi_ess', null).revoke, ['ess', 'cp']);
+  eq(refundPlan(grants, 'pi_x', 'in_1').revoke, ['m']);
+  eq(refundPlan(grants, 'pi_none', null).matched, []);
+});

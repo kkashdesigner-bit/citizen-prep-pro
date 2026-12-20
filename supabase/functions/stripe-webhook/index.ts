@@ -1,14 +1,61 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.14.0?target=deno';
-import { billingConfigFromEnv, type SubscriptionLite } from './billing.ts';
+import { billingConfigFromEnv } from './billing.ts';
+import { type ExistingGrant, type GrantRow, priceMapFromEnv, type SubscriptionDetail } from './grants.ts';
 import { handleStripeEvent, type ProfileRow, type WebhookDeps } from './handler.ts';
+import { type LegacySyncDeps, parseDryRun, runLegacySync } from './legacy_sync.ts';
+import { isServiceRoleRequest } from './shared.ts';
 
 const PROFILE_COLUMNS =
   'id, email, display_name, subscription_tier, is_subscribed, stripe_customer_id, stripe_subscription_id';
 
 const productIdOf = (p: unknown): string | null =>
   typeof p === 'string' ? p : (p && typeof p === 'object' && 'id' in p ? String((p as { id: string }).id) : null);
+
+const GRANT_COLUMNS = 'id, user_id, level, source, starts_at, ends_at, revoked_at, stripe_ref';
+
+const toDate = (v: string, what: string): Date => {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw new Error(`invalid ${what}`);
+  return d;
+};
+
+type GrantDbRow = { id: string; user_id: string; level: string; source: string; starts_at: string; ends_at: string | null; revoked_at: string | null; stripe_ref: string | null };
+const grantFromDb = (r: GrantDbRow): ExistingGrant => ({
+  id: r.id,
+  user_id: r.user_id,
+  level: r.level,
+  source: r.source,
+  starts_at: toDate(r.starts_at, 'starts_at'),
+  ends_at: r.ends_at === null ? null : toDate(r.ends_at, 'ends_at'),
+  revoked_at: r.revoked_at === null ? null : toDate(r.revoked_at, 'revoked_at'),
+  stripe_ref: r.stripe_ref,
+});
+
+const grantToDb = (g: GrantRow) => ({
+  user_id: g.user_id,
+  level: g.level,
+  source: g.source,
+  starts_at: g.starts_at.toISOString(),
+  ends_at: g.ends_at === null ? null : g.ends_at.toISOString(),
+  amount_cents: g.amount_cents,
+  stripe_ref: g.stripe_ref,
+});
+
+const subscriptionDetail = (s: Stripe.Subscription): SubscriptionDetail => ({
+  id: s.id,
+  status: s.status,
+  productId: productIdOf(s.items.data[0]?.price?.product),
+  priceId: s.items.data[0]?.price?.id ?? null,
+  created: s.created,
+  customerId: productIdOf(s.customer),
+  cancel_at: s.cancel_at ?? null,
+  cancel_at_period_end: s.cancel_at_period_end === true,
+  current_period_start: s.current_period_start ?? null,
+  current_period_end: s.current_period_end ?? null,
+  metadata: (s.metadata ?? {}) as Record<string, string>,
+});
 
 /** Escape LIKE wildcards so ilike() is an exact, case-insensitive comparison. */
 const likeExact = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -18,11 +65,76 @@ serve(async (req) => {
   const webhookSecret = Deno.env.get('STRIPE_WEBHOOK_SECRET');
   if (!stripeKey || !webhookSecret) return new Response('Stripe not configured', { status: 500 });
 
+  // API calls WE make (subscriptions.retrieve/list, charges.retrieve, paymentIntents.retrieve…)
+  // return the pinned 2023-10-16 shape. Webhook EVENT payloads follow the endpoint's own
+  // API version (live: 2026-01-28.clover); handler.ts / grants.ts read those defensively.
+  // Deploy runbook: check the endpoint API version in Stripe Dashboard → Developers → Webhooks.
   const stripe = new Stripe(stripeKey, { apiVersion: '2023-10-16' });
   const cryptoProvider = Stripe.createSubtleCryptoProvider();
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, serviceKey);
+
+  const must = <T>(res: { data: T; error: unknown }, what: string): T => {
+    if (res.error) throw new Error(`${what}: ${JSON.stringify(res.error)}`);
+    return res.data;
+  };
+
+  const listGrants = async (userId: string): Promise<ExistingGrant[]> =>
+    (must(await supabase.from('access_grants').select(GRANT_COLUMNS).eq('user_id', userId), 'listGrants') as GrantDbRow[]).map(grantFromDb);
+  const insertGrant = async (row: GrantRow): Promise<boolean> => {
+    // INSERT ... ON CONFLICT (stripe_ref) DO NOTHING: an existing ref returns no row.
+    const rows = must(await supabase.from('access_grants')
+      .upsert(grantToDb(row), { onConflict: 'stripe_ref', ignoreDuplicates: true })
+      .select('id'), 'insertGrant') as { id: string }[] | null;
+    return (rows?.length ?? 0) > 0;
+  };
+  const updateGrant = async (id: string, patch: { ends_at?: Date; revoked_at?: Date | null }): Promise<void> => {
+    const body: Record<string, string | null> = {};
+    if (patch.ends_at) body.ends_at = patch.ends_at.toISOString();
+    if (patch.revoked_at !== undefined) body.revoked_at = patch.revoked_at === null ? null : patch.revoked_at.toISOString();
+    const rows = must(await supabase.from('access_grants').update(body).eq('id', id).select('id'), 'updateGrant') as { id: string }[];
+    if (!rows || rows.length !== 1) throw new Error(`updateGrant: ${rows?.length ?? 0} rows updated`);
+  };
+  const listSubscriptions = async (customerId: string): Promise<SubscriptionDetail[]> => {
+    const out: SubscriptionDetail[] = [];
+    for await (const s of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) out.push(subscriptionDetail(s));
+    return out;
+  };
+  const config = billingConfigFromEnv((n) => Deno.env.get(n));
+  const priceMap = priceMapFromEnv((n) => Deno.env.get(n), config);
+
+  // One-off legacy sync (admin script, service role only; never a user JWT):
+  //   POST /functions/v1/stripe-webhook?action=legacy_sync[&dry_run=true]
+  const url = new URL(req.url);
+  if (url.searchParams.has('action')) {
+    if (url.searchParams.get('action') !== 'legacy_sync') return new Response('Unknown action', { status: 400 });
+    if (req.method !== 'POST' || !isServiceRoleRequest(req)) return new Response('Forbidden', { status: 403 });
+    const syncDeps: LegacySyncDeps = {
+      now: () => new Date(),
+      priceMap,
+      async listProfilesWithCustomer() {
+        const out: { id: string; stripe_customer_id: string; subscription_tier: string | null }[] = [];
+        for (let from = 0; ; from += 1000) {
+          const rows = must(await supabase.from('profiles').select('id, stripe_customer_id, subscription_tier')
+            .not('stripe_customer_id', 'is', null).order('id').range(from, from + 999), 'listProfilesWithCustomer') as typeof out;
+          out.push(...rows);
+          if (rows.length < 1000) return out;
+        }
+      },
+      listSubscriptions,
+      listGrants,
+      insertGrant,
+      updateGrant,
+    };
+    try {
+      const result = await runLegacySync(syncDeps, { dryRun: parseDryRun(url.searchParams.get('dry_run')) });
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    } catch (err) {
+      console.error('legacy_sync error:', err);
+      return new Response(JSON.stringify({ error: 'legacy_sync failed (re-runnable)' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    }
+  }
 
   const signature = req.headers.get('stripe-signature');
   if (!signature) return new Response('No signature', { status: 400 });
@@ -37,20 +149,22 @@ serve(async (req) => {
     return new Response('Invalid signature', { status: 400 });
   }
 
-  const must = <T>(res: { data: T; error: unknown }, what: string): T => {
-    if (res.error) throw new Error(`${what}: ${JSON.stringify(res.error)}`);
-    return res.data;
-  };
-
   const deps: WebhookDeps = {
-    config: billingConfigFromEnv((n) => Deno.env.get(n)),
+    config,
+    priceMap,
     log: (m) => console.log(m),
     db: {
       async claimEvent(eventId, type) {
-        const { error } = await supabase.from('stripe_events').insert({ event_id: eventId, type });
-        if (!error) return true;
-        if ((error as { code?: string }).code === '23505') return false;
-        throw new Error(`claimEvent: ${JSON.stringify(error)}`);
+        // New claim, or take-over of an unprocessed claim older than 10 minutes
+        // (the function died mid-event). See 20261221000002_stripe_events_lease.sql.
+        const status = must(await supabase.rpc('claim_stripe_event', { p_id: eventId, p_type: type }), 'claimEvent');
+        if (status === 'claimed' || status === 'processed' || status === 'in_progress') return status;
+        throw new Error(`claimEvent: unexpected status ${JSON.stringify(status)}`);
+      },
+      async markEventProcessed(eventId) {
+        const rows = must(await supabase.from('stripe_events').update({ processed_at: new Date().toISOString() })
+          .eq('event_id', eventId).select('event_id'), 'markEventProcessed') as { event_id: string }[];
+        if (!rows || rows.length !== 1) throw new Error(`markEventProcessed: ${rows?.length ?? 0} rows updated`);
       },
       async releaseEvent(eventId) {
         must(await supabase.from('stripe_events').delete().eq('event_id', eventId), 'releaseEvent');
@@ -75,14 +189,22 @@ serve(async (req) => {
           { onConflict: 'event_id,kind', ignoreDuplicates: true },
         ), 'insertAlert');
       },
+      listGrants,
+      insertGrant,
+      updateGrant,
     },
     stripe: {
-      async listSubscriptions(customerId) {
-        const out: SubscriptionLite[] = [];
-        for await (const s of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
-          out.push({ id: s.id, status: s.status, productId: productIdOf(s.items.data[0]?.price?.product), created: s.created });
+      listSubscriptions,
+      async getSubscription(subscriptionId) {
+        try {
+          return subscriptionDetail(await stripe.subscriptions.retrieve(subscriptionId));
+        } catch (err) {
+          if ((err as { code?: string }).code === 'resource_missing') return null;
+          throw err;
         }
-        return out;
+      },
+      async updateSubscription(subscriptionId, params) {
+        await stripe.subscriptions.update(subscriptionId, params);
       },
       async listCheckoutLineItems(sessionId) {
         const items = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 100 });
@@ -96,9 +218,20 @@ serve(async (req) => {
       },
       async getCharge(chargeId) {
         const ch = await stripe.charges.retrieve(chargeId);
-        return { customerId: productIdOf(ch.customer), refunded: ch.refunded };
+        return {
+          customerId: productIdOf(ch.customer),
+          refunded: ch.refunded,
+          paymentIntentId: productIdOf(ch.payment_intent),
+          invoiceId: productIdOf(ch.invoice),
+        };
+      },
+      async getInvoiceIdForPaymentIntent(paymentIntentId) {
+        // Pinned 2023-10-16 PaymentIntent still carries `invoice`.
+        const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+        return productIdOf((pi as unknown as { invoice?: unknown }).invoice ?? null);
       },
       async cancelSubscriptionNow(subscriptionId) {
+        // Immediate cancel; prorate defaults to false, so no proration credit or refund.
         await stripe.subscriptions.cancel(subscriptionId);
       },
     },
