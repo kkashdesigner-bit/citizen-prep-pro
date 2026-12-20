@@ -18,6 +18,7 @@ import NotificationBell from '@/components/notifications/NotificationBell';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { LANGUAGES, Language } from '@/lib/types';
 import { levelLabel } from '@/lib/subscriptionTiers';
+import { SETTINGS_BILLING_PATH } from '@/lib/settingsTabs';
 
 
 const NAV_ITEMS = [
@@ -29,7 +30,7 @@ const NAV_ITEMS = [
 ];
 
 const SECONDARY_ITEMS = [
-  { key: 'settings', icon: Settings, path: '/settings', label: 'Paramètres' },
+  { key: 'settings', icon: Settings, path: SETTINGS_BILLING_PATH, label: 'Paramètres' },
   { key: 'help', icon: HelpCircle, path: '/about', label: 'Aide' },
 ];
 
@@ -53,7 +54,7 @@ export default function LearnSidebar() {
     if (item.path === '/learn' && item.key === 'dashboard') {
       return location.pathname === '/learn' && !location.search;
     }
-    return location.pathname === item.path;
+    return location.pathname === item.path.split('?')[0];
   };
 
   const { domainMastery, successRate } = useDashboardStats();

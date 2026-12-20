@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactElement } from 'react';
+
+// PlanCard links to the CGV page, so it renders inside a router.
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const DICT: Record<string, string> = {
   'plan.free': 'Gratuit',
@@ -11,6 +16,8 @@ const DICT: Record<string, string> = {
   'settings.plan.buyLifetime': 'Accès à vie – {price}',
   'settings.plan.price.oneTime': '{price} · paiement unique',
   'settings.plan.renewsOn': 'Renouvellement le {date}',
+  'pricing.consent': "En achetant, vous demandez l'accès immédiat et renoncez à votre droit de rétractation de 14 jours.",
+  'pricing.consent.terms': 'Voir les CGV',
 };
 
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => DICT[k] ?? k, language: 'fr' }) }));
@@ -131,5 +138,32 @@ describe('PlanCard', () => {
     render(<PlanCard {...base} level="complet" kind="unknown" />);
     expect(screen.getByText('Complet')).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+});
+
+describe('PlanCard: withdrawal-right consent above the purchase buttons', () => {
+  const CONSENT = /renoncez à votre droit de rétractation/;
+  const isBefore = (a: HTMLElement, b: HTMLElement) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('monthly: once, above the lifetime purchase, with the CGV link', () => {
+    render(<PlanCard {...base} level="complet" kind="monthly" />);
+    expect(screen.getAllByText(CONSENT)).toHaveLength(1);
+    expect(isBefore(screen.getByText(CONSENT), screen.getByText('Accès à vie – 69,99 €'))).toBe(true);
+    expect(screen.getByRole('link', { name: 'Voir les CGV' })).toHaveAttribute('href', '/terms');
+  });
+
+  it('pass: once, above the extension chip, the upgrade and the lifetime purchase', () => {
+    render(<PlanCard {...base} level="essentiel" kind="pass" />);
+    expect(screen.getAllByText(CONSENT)).toHaveLength(1);
+    const consent = screen.getByText(CONSENT);
+    expect(isBefore(consent, screen.getByTestId('access-chip'))).toBe(true);
+    expect(isBefore(consent, screen.getByText('settings.plan.upgradePass'))).toBe(true);
+    expect(isBefore(consent, screen.getByText('Accès à vie – 69,99 €'))).toBe(true);
+    expect(screen.getByRole('link', { name: 'Voir les CGV' })).toHaveAttribute('href', '/terms');
+  });
+
+  it.each(['lifetime', 'free', 'unknown'] as const)('%s: nothing to buy here, no consent', (kind) => {
+    render(<PlanCard {...base} level={kind === 'free' ? 'free' : 'complet'} kind={kind} />);
+    expect(screen.queryByText(CONSENT)).toBeNull();
   });
 });

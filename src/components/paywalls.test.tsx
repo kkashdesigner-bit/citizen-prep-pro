@@ -12,7 +12,8 @@ let sub: any = FREE_SUB;
 vi.mock('@/hooks/useSubscription', () => ({ useSubscription: () => sub }));
 const trackMock = vi.fn();
 vi.mock('@/lib/analytics', () => ({ track: (...a: unknown[]) => trackMock(...a) }));
-vi.mock('@/hooks/useUserProfile', () => ({ useUserProfile: () => ({ profile: null, loading: false }) }));
+let profileMock: any = null;
+vi.mock('@/hooks/useUserProfile', () => ({ useUserProfile: () => ({ profile: profileMock, loading: false }) }));
 vi.mock('embla-carousel-react', () => ({ default: () => [() => {}, undefined] }));
 
 import SubscriptionGate from './SubscriptionGate';
@@ -21,7 +22,7 @@ import PostQuizNudge from './PostQuizNudge';
 import TierMismatchPopup from './TierMismatchPopup';
 import TierInfoPopup from './TierInfoPopup';
 import { waitFor } from '@testing-library/react';
-import { beforeEach } from 'vitest';
+import { beforeEach, afterEach } from 'vitest';
 
 const FORBIDDEN = [/vidéo/i, /video/i, /Fondateur/i, /anticipé/i, /(^|[^,\d])99\s*€/, /(^|[^,\d])30\s*€/, /Rembours/i, /6 mois/i];
 const noForbidden = () => {
@@ -33,7 +34,7 @@ const noForbidden = () => {
 };
 
 describe('paywall text', () => {
-  beforeEach(() => { sub = FREE_SUB; trackMock.mockClear(); });
+  beforeEach(() => { sub = FREE_SUB; profileMock = null; trackMock.mockClear(); });
 
   it('SubscriptionGate: i18n text, pricing v2 offer, no removed claims', () => {
     render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" context="exam_limit" /></MemoryRouter>);
@@ -94,5 +95,27 @@ describe('paywall text', () => {
     expect(screen.getByText('tier.free.parcoursAllowed')).toBeInTheDocument();
     expect(screen.getByText('tierinfo.included')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Classes 1 à 10|Forfait Gratuit|Inclus dans/);
+  });
+});
+
+describe('paywalls pass the exam date to the pricing grid', () => {
+  beforeEach(() => {
+    sub = FREE_SUB;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-10T11:00:00Z'));
+    profileMock = { exam_date: '2027-01-30' }; // 20 days → monthly
+  });
+  afterEach(() => { vi.useRealTimers(); profileMock = null; });
+
+  it('SubscriptionGate recommends from the profile exam date', () => {
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
+    expect(screen.getByText('pricing.badge.recommended')).toBeInTheDocument();
+    expect(screen.queryByText('pricing.badge.popular')).toBeNull();
+  });
+
+  it('SubscriptionLimitWall recommends from the profile exam date', () => {
+    render(<MemoryRouter><SubscriptionLimitWall /></MemoryRouter>);
+    expect(screen.getByText('pricing.badge.recommended')).toBeInTheDocument();
+    expect(screen.queryByText('pricing.badge.popular')).toBeNull();
   });
 });

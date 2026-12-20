@@ -20,9 +20,14 @@ describe('pricing', () => {
 
   it('has the agreed price table', () => {
     expect(PRICES).toEqual({
-      essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 999 },
+      essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 699 },
       complet: { monthly: 1199, pass_3m: 2999, pass_exam: 4499, extension: 999, lifetime: 6999 },
     });
+  });
+
+  it('the one-month extension costs 6,99 € on Essentiel and 9,99 € on Complet', () => {
+    expect(formatEur(PRICES.essentiel.extension, 'fr')).toBe('6,99 €');
+    expect(formatEur(PRICES.complet.extension, 'fr')).toBe('9,99 €');
   });
 
   it('formatEur leaves no invisible direction marks (Arabic)', () => {

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
+import { useUserProfile } from '@/hooks/useUserProfile';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { FREE_QUESTION_LIMIT } from '@/lib/pricing';
@@ -21,6 +22,7 @@ export default function SubscriptionLimitWall() {
   const { language, t } = useLanguage();
   const { uniqueQuestionsAnswered } = useSubscription();
   const { busyOffer, choose } = usePlanCheckout();
+  const { profile } = useUserProfile();
   const limit = String(FREE_QUESTION_LIMIT);
 
   useEffect(() => { track('paywall_seen', { context: 'question_limit' }); }, []);
@@ -72,7 +74,7 @@ export default function SubscriptionLimitWall() {
           </div>
 
           <div className="mb-2 rounded-2xl bg-slate-50 p-3 md:p-4">
-            <PricingGrid onSelect={choose} busyOffer={busyOffer} layout="stack" />
+            <PricingGrid onSelect={choose} busyOffer={busyOffer} layout="stack" examDate={profile?.exam_date ?? null} />
           </div>
 
           <div className="flex items-center my-5">

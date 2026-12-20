@@ -88,10 +88,10 @@ describe('AccessChip', () => {
     expect(trackMock).toHaveBeenCalledWith('pass_extended', { level: 'complet' });
   });
 
-  it('7 days or less left: "Prolonger d\'un mois – 9,99 €" button', () => {
+  it('7 days or less left on Essentiel: "Prolonger d\'un mois – 6,99 €" button', () => {
     sub = paid('essentiel', '2027-01-15T12:00:00Z');
     render(<AccessChip kind="pass" />);
-    const btn = screen.getByRole('button', { name: "Prolonger d'un mois – 9,99 €" });
+    const btn = screen.getByRole('button', { name: "Prolonger d'un mois – 6,99 €" });
     fireEvent.click(btn);
     expect(chooseMock).toHaveBeenCalledWith({ level: 'essentiel', offer: 'extension' });
     expect(trackMock).toHaveBeenCalledWith('pass_extended', { level: 'essentiel' });
@@ -139,7 +139,21 @@ describe('AccessChip', () => {
     expect(screen.getByText('Votre pass se termine avant votre examen')).toBeInTheDocument();
     expect(screen.getByText("Accès jusqu'au 15 janvier 2027")).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: "Prolonger d'un mois – 9,99 €" })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "Prolonger d'un mois – 6,99 €" })).toBeInTheDocument();
+  });
+
+  it('7 days or less left on Complet: "Prolonger d\'un mois – 9,99 €" button', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="pass" />);
+    fireEvent.click(screen.getByRole('button', { name: "Prolonger d'un mois – 9,99 €" }));
+    expect(chooseMock).toHaveBeenCalledWith({ level: 'complet', offer: 'extension' });
+  });
+
+  it('the extension price follows PRICES[level].extension (English formatting)', () => {
+    lang = 'en';
+    sub = paid('essentiel', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="pass" />);
+    expect(screen.getByRole('button', { name: /6\.99/ })).toBeInTheDocument();
   });
 
   it('shared checkout (Settings): onExtend is used and busy from elsewhere disables the button', () => {

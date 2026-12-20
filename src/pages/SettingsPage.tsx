@@ -22,6 +22,7 @@ import {
     ExternalLink, XCircle, Check, ChevronRight, Clock
 } from 'lucide-react';
 import PlanCard from '@/components/settings/PlanCard';
+import { settingsTab } from '@/lib/settingsTabs';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
@@ -40,8 +41,11 @@ export default function SettingsPage() {
     const { level, isPremium, loading: subLoading, refresh: refreshTier } = useSubscription();
     const { busyOffer, choose } = usePlanCheckout();
     const { t, language } = useLanguage();
-    const [searchParams] = useSearchParams();
-    const initialTab = searchParams.get('tab') === 'billing' ? 'billing' : 'profile';
+    const [searchParams, setSearchParams] = useSearchParams();
+    // The tab follows ?tab=, so the menu's "Paramètres" link (?tab=billing)
+    // switches to the subscription tab even when Settings is already open.
+    const tab = settingsTab(searchParams.get('tab'));
+    const selectTab = (value: string) => setSearchParams({ tab: settingsTab(value) }, { replace: true });
 
     /* ── Profile state ── */
     const [firstName, setFirstName] = useState('');
@@ -252,7 +256,7 @@ export default function SettingsPage() {
 
                     {/* Tabs */}
                     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
-                        <Tabs defaultValue={initialTab} className="w-full">
+                        <Tabs value={tab} onValueChange={selectTab} className="w-full">
                             <TabsList className="w-full grid grid-cols-3 bg-[var(--dash-surface)] border border-[var(--dash-card-border)] rounded-xl h-11 p-1">
                                 <TabsTrigger value="profile" className="rounded-lg text-xs sm:text-sm font-bold gap-1.5 data-[state=active]:bg-[var(--dash-card)] data-[state=active]:text-[#0055A4] data-[state=active]:shadow-sm">
                                     <User className="h-4 w-4 hidden sm:block" /> Profil
@@ -436,7 +440,7 @@ export default function SettingsPage() {
 
                                 {/* Free: the offers, right here */}
                                 {kind === 'free' && !subLoading && (
-                                    <PricingGrid onSelect={choose} busyOffer={busyOffer} />
+                                    <PricingGrid onSelect={choose} busyOffer={busyOffer} examDate={profile?.exam_date ?? null} />
                                 )}
                             </TabsContent>
                         </Tabs>

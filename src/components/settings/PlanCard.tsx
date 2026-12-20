@@ -8,6 +8,7 @@ import type { CheckoutOffer, CheckoutSelection } from '@/lib/checkout';
 import { LEVEL_FEATURES } from '@/components/pricing/PricingGrid';
 import AccessChip from '@/components/AccessChip';
 import type { AccessKind } from '@/hooks/useAccessKind';
+import ConsentNotice from '@/components/pricing/ConsentNotice';
 
 /** How the user pays for their access (decided by useAccessKind, see there). */
 export type PlanKind = AccessKind;
@@ -100,6 +101,11 @@ export default function PlanCard({
         </div>
 
         {kind === 'pass' && (
+          // Once, above every purchase on a pass: the extension, the upgrade, lifetime.
+          <ConsentNotice className="mt-4 text-[var(--dash-text-muted)]" />
+        )}
+
+        {kind === 'pass' && (
           <AccessChip kind={kind} examDate={examDate} onExtend={onCheckout} busyOffer={busyOffer} className="mt-4" />
         )}
 
@@ -133,7 +139,12 @@ export default function PlanCard({
         </ul>
       </div>
 
-      <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap gap-3">
+      {monthly && (
+        // Above the button group: the lifetime purchase is the only new purchase here.
+        <ConsentNotice className="mt-6 text-[var(--dash-text-muted)]" />
+      )}
+
+      <div className={`${monthly ? 'mt-3' : 'mt-6'} flex flex-col sm:flex-row sm:flex-wrap gap-3`}>
         {kind === 'lifetime' && (
           <p className="text-sm text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeNote')}</p>
         )}

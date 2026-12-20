@@ -17,6 +17,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useEffect, useState } from 'react';
 import Logo from '@/components/Logo';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { SETTINGS_BILLING_PATH } from '@/lib/settingsTabs';
 
 export default function MarketingHeader() {
     const { language, setLanguage, t } = useLanguage();
@@ -177,7 +178,7 @@ export default function MarketingHeader() {
                                     <DropdownMenuItem onClick={() => navigate('/learn')}>
                                         <User className="mr-2 h-4 w-4" /> {t('nav.profile')}
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => navigate('/settings')}>
+                                    <DropdownMenuItem onClick={() => navigate(SETTINGS_BILLING_PATH)}>
                                         <Settings className="mr-2 h-4 w-4" /> {t('nav.settings')}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />

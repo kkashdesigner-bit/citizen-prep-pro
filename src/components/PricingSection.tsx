@@ -4,6 +4,7 @@ import { Shield } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AnimatedSection from '@/components/AnimatedSection';
 import { useAuth } from '@/hooks/useAuth';
+import { useUserProfile } from '@/hooks/useUserProfile';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
 import PricingGrid from '@/components/pricing/PricingGrid';
 
@@ -13,6 +14,9 @@ export default function PricingSection() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { busyOffer, choose } = usePlanCheckout();
+  // useUserProfile only queries for a signed-in user; visitors get no fetch.
+  const { profile } = useUserProfile();
+  const examDate = user ? profile?.exam_date ?? null : null;
 
   return (
     <section id="pricing" className="relative bg-background py-12 md:py-24 section-glow">
@@ -30,7 +34,7 @@ export default function PricingSection() {
 
         <AnimatedSection delay={100}>
           <div className="mx-auto max-w-4xl">
-            <PricingGrid onSelect={choose} busyOffer={busyOffer} />
+            <PricingGrid onSelect={choose} busyOffer={busyOffer} examDate={examDate} />
           </div>
         </AnimatedSection>
 

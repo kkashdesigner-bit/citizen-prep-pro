@@ -17,7 +17,7 @@ export const PRICES: {
   essentiel: Record<Exclude<Offer, 'lifetime'>, number>;
   complet: Record<Offer, number>;
 } = {
-  essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 999 },
+  essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 699 },
   complet: { monthly: 1199, pass_3m: 2999, pass_exam: 4499, extension: 999, lifetime: 6999 },
 };
 

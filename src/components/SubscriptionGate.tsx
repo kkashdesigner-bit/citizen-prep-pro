@@ -101,6 +101,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
               onSelect={choose}
               requiredLevel={requiredTier === 'premium' ? 'complet' : undefined}
               busyOffer={busyOffer}
+              examDate={profile?.exam_date ?? null}
             />
 
             {/* Free plan comparison + secure payment */}
