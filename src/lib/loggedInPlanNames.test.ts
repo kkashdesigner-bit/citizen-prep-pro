@@ -6,7 +6,6 @@ import { join } from 'node:path';
  * Pricing v2, logged-in surfaces: the retired plan names Standard / Premium
  * never reach a signed-in user. Old subscribers keep "Essentiel" access, but
  * every upsell points to Complet (or "Ajouter la traduction"), never Essentiel.
- * `referral.reward` is left to the owner and allowed on purpose.
  */
 const SRC = join(__dirname, '..');
 const LOGGED_IN_FILES = [
@@ -17,7 +16,6 @@ const LOGGED_IN_FILES = [
 ];
 /** Retired plan names, as written in the 7 language blocks. */
 const OLD_NAME = /\b(Standard|Standart|Premium)\b|ستاندرد|بريميوم|标准版|高级版/;
-const ALLOWED_KEYS = new Set(['referral.reward']);
 /** Keys whose value is an upsell call to action ("passer à / débloquer / upgrade"). */
 const UPSELL_KEYS = [
   'tierinfo.upgrade.complet', 'dashboard.right.upgradeTitle', 'dashboard.right.upgradeBtn',
@@ -58,7 +56,6 @@ describe('logged-in surfaces use the pricing-v2 plan names', () => {
     for (const f of LOGGED_IN_FILES) {
       const code = readFileSync(join(SRC, f), 'utf8');
       for (const k of keysOf(code)) {
-        if (ALLOWED_KEYS.has(k)) continue;
         for (const v of values(k)) if (OLD_NAME.test(v)) hits.push(`${f} ${k}: ${v}`);
       }
     }
@@ -87,9 +84,9 @@ describe('logged-in surfaces use the pricing-v2 plan names', () => {
     }
   });
 
-  it('the French block mentions Standard / Premium only in referral.reward', () => {
+  it('the French block never mentions Standard / Premium', () => {
     const fr = lang.slice(lang.indexOf('\n  fr: {'), lang.indexOf('\n  en: {'));
     const hits = [...fr.matchAll(ENTRY)].filter((m) => OLD_NAME.test(m[2] ?? m[3] ?? '')).map((m) => m[1]);
-    expect(hits).toEqual(['referral.reward']);
+    expect(hits).toEqual([]);
   });
 });
