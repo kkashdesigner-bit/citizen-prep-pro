@@ -23,13 +23,14 @@ import {
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import PlanCard from '@/components/settings/PlanCard';
+import { changePlan, openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd, type PlanTier } from '@/lib/billing';
 
 export default function SettingsPage() {
     const navigate = useNavigate();
     const { user, displayName, avatarUrl } = useAuth();
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
-    const { tier, isPremium, isLifetime, isStandardOrAbove, loading: subLoading } = useSubscription();
-    const { t } = useLanguage();
+    const { tier, isPremium, isLifetime, isStandardOrAbove, loading: subLoading, refresh: refreshTier } = useSubscription();
+    const { t, language } = useLanguage();
     const [searchParams] = useSearchParams();
     const initialTab = searchParams.get('tab') === 'billing' ? 'billing' : 'profile';
 
@@ -72,22 +73,32 @@ export default function SettingsPage() {
     const [cancelling, setCancelling] = useState(false);
     const [cancelPending, setCancelPending] = useState(false);
     const [periodEnd, setPeriodEnd] = useState<string | null>(null);
+    const [trialEnd, setTrialEnd] = useState<string | null>(null);
+    const [noCustomer, setNoCustomer] = useState(false);
+    const [changeTarget, setChangeTarget] = useState<PlanTier | null>(null);
+    const [changing, setChanging] = useState(false);
 
-    /* ── Fetch subscription cancel status on mount ── */
+    /* ── Subscription status on mount (stripe-portal 'status') ── */
     useEffect(() => {
         // Lifetime is a one-time purchase: no subscription to look up.
         if (!isStandardOrAbove || isLifetime) return;
-        supabase.functions.invoke('stripe-portal', { body: { action: 'status' } })
-            .then(({ data }) => {
-                if (data?.cancel_at_period_end) {
-                    setCancelPending(true);
-                    if (data.current_period_end) {
-                        setPeriodEnd(new Date(data.current_period_end * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }));
-                    }
-                }
-            })
-            .catch(() => {});
-    }, [isStandardOrAbove, isLifetime]);
+        let cancelled = false;
+        getBillingStatus().then((st) => {
+            if (cancelled || !st) return;
+            setCancelPending(st.cancel_at_period_end);
+            setPeriodEnd(formatPeriodEnd(st.current_period_end, language));
+            setTrialEnd(st.status === 'trialing' ? formatPeriodEnd(st.trial_end, language) : null);
+        });
+        return () => { cancelled = true; };
+    }, [isStandardOrAbove, isLifetime, language]);
+
+    /* ── ?change=standard|premium (from a paywall) opens the change-plan confirmation ── */
+    useEffect(() => {
+        const wanted = searchParams.get('change');
+        if ((wanted === 'standard' || wanted === 'premium') && (tier === 'standard' || tier === 'premium') && wanted !== tier) {
+            setChangeTarget(wanted);
+        }
+    }, [searchParams, tier]);
 
     /* ═══════ Handlers ═══════ */
 
@@ -157,52 +168,54 @@ export default function SettingsPage() {
 
     const handleManageBilling = async () => {
         setBillingLoading(true);
-        try {
-            const { data, error } = await supabase.functions.invoke('stripe-portal', {
-                body: { action: 'portal', return_url: window.location.href },
-            });
-            if (error) {
-                console.error('[Billing Portal] Error:', error);
-                toast.error(t('settings.billing.error'));
-            } else if (data?.url) {
-                window.location.href = data.url;
-            } else {
-                console.error('[Billing Portal] Response:', data);
-                toast.error(t('settings.billing.portalError'));
-            }
-        } catch (err) {
-            console.error('[Billing Portal] Network error:', err);
-            toast.error(t('settings.billing.networkError'));
-        } finally {
-            setBillingLoading(false);
+        const res = await openPortal(window.location.href);
+        if ('url' in res) {
+            window.location.href = res.url;
+            return;
         }
+        setBillingLoading(false);
+        if ('code' in res && res.code === 'no_customer') {
+            setNoCustomer(true);
+            toast.info(t('settings.billing.noCustomer'));
+        } else {
+            toast.error(t('settings.billing.portalError'));
+        }
+    };
+
+    /** Switch Standard <-> Premium on the existing subscription, then wait for the webhook. */
+    const handleChangePlan = async () => {
+        if (!changeTarget) return;
+        setChanging(true);
+        const res = await changePlan(changeTarget);
+        if (res.ok) {
+            toast.success(t('settings.change.success').replace('{plan}', t(`tier.name.${changeTarget}`)));
+            setChangeTarget(null);
+            // The webhook writes the new tier: re-read it a few times.
+            for (let i = 0; i < 5; i++) {
+                await new Promise(r => setTimeout(r, 2000));
+                refreshTier();
+            }
+        } else {
+            toast.error(t(`settings.change.error.${'code' in res ? res.code : 'error'}`));
+        }
+        setChanging(false);
     };
 
     const handleCancelSubscription = async () => {
         // Lifetime is a one-time purchase: there is nothing to cancel.
         if (isLifetime || !isStandardOrAbove) return;
         setCancelling(true);
-        try {
-            const { data, error } = await supabase.functions.invoke('stripe-portal', {
-                body: { action: 'cancel' },
-            });
-            if (error) {
-                console.error('[Cancel Sub] Error:', error);
-                toast.error(t('settings.cancel.error'));
-            } else if (data?.success) {
-                toast.success(t('settings.cancel.success'));
-                setShowCancelDialog(false);
-                setCancelPending(true);
-            } else {
-                console.error('[Cancel Sub] Response:', data);
-                toast.error(t('settings.cancel.error'));
-            }
-        } catch (err) {
-            console.error('[Cancel Sub] Network error:', err);
-            toast.error(t('settings.billing.networkError'));
-        } finally {
-            setCancelling(false);
+        const res = await cancelSubscription();
+        if ('cancel_at_period_end' in res) {
+            const until = formatPeriodEnd(res.current_period_end, language);
+            setCancelPending(res.cancel_at_period_end);
+            setPeriodEnd(until);
+            setShowCancelDialog(false);
+            toast.success(until ? t('settings.cancel.successUntil').replace('{date}', until) : t('settings.cancel.success'));
+        } else {
+            toast.error(t('settings.cancel.error'));
         }
+        setCancelling(false);
     };
 
     /* ── Redirect if not authenticated ── */
@@ -407,6 +420,9 @@ export default function SettingsPage() {
                                         onManage={handleManageBilling}
                                         onCancel={() => setShowCancelDialog(true)}
                                         onUpgrade={() => setShowSubGate(true)}
+                                        onChangePlan={(target) => setChangeTarget(target)}
+                                        noCustomer={noCustomer}
+                                        trialEnd={trialEnd}
                                     />
                                 </div>
                             </TabsContent>
@@ -418,6 +434,31 @@ export default function SettingsPage() {
 
             {/* Subscription upgrade gate */}
             <SubscriptionGate open={showSubGate} onOpenChange={setShowSubGate} requiredTier="standard" />
+
+            {/* Change Plan Confirmation Dialog */}
+            <AlertDialog open={!!changeTarget} onOpenChange={(open) => { if (!open && !changing) setChangeTarget(null); }}>
+                <AlertDialogContent className="bg-[var(--dash-card)] border-[var(--dash-card-border)] rounded-2xl max-w-md">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="text-[var(--dash-text)] text-lg">
+                            {changeTarget ? t('settings.change.title').replace('{plan}', t(`tier.name.${changeTarget}`)) : ''}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="text-[var(--dash-text-muted)] text-sm">
+                            {t('settings.change.prorata')}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="gap-2">
+                        <AlertDialogCancel disabled={changing} className="border-[var(--dash-card-border)] text-[var(--dash-text)] rounded-xl font-bold">
+                            {t('settings.change.keep')}
+                        </AlertDialogCancel>
+                        <AlertDialogAction onClick={(e) => { e.preventDefault(); handleChangePlan(); }} disabled={changing}
+                            className="bg-[#0055A4] hover:bg-[#1B6ED6] text-white rounded-xl font-bold gap-2"
+                        >
+                            {changing && <Loader2 className="h-4 w-4 animate-spin" />}
+                            {t('settings.change.confirm')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             {/* Cancel Subscription Confirmation Dialog */}
             <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>

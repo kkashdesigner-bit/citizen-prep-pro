@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { resolveTier } from '@/lib/subscriptionTiers';
@@ -15,6 +15,11 @@ export function useSubscription() {
   const [state, setState] = useState<{ ownerId: string | null; tier: SubscriptionTier }>({ ownerId: null, tier: 'free' });
   const [uniqueQuestionsAnswered, setUniqueQuestionsAnswered] = useState(0);
   const [fetching, setFetching] = useState(true);
+  // refresh(): re-read the tier in place (e.g. after a plan change) without
+  // flipping the whole app back to a loading state.
+  const [nonce, setNonce] = useState(0);
+  const silentRef = useRef(false);
+  const refresh = useCallback(() => { silentRef.current = true; setNonce(n => n + 1); }, []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -26,7 +31,8 @@ export function useSubscription() {
     }
 
     let cancelled = false;
-    setFetching(true);
+    if (!silentRef.current) setFetching(true);
+    silentRef.current = false;
 
     const fetchSubscriptionData = async () => {
       // Read the tier, retrying on errors. On total failure keep the last
@@ -70,7 +76,7 @@ export function useSubscription() {
       if (!cancelled) setFetching(false);
     });
     return () => { cancelled = true; };
-  }, [userId, authLoading]);
+  }, [userId, authLoading, nonce]);
 
   // A different user than the one the tier belongs to → still loading, never
   // show the previous account's tier.
@@ -94,5 +100,6 @@ export function useSubscription() {
     isTier1OrAbove: isStandardOrAbove,
     isTier2: isPremium,
     loading,
+    refresh,
   };
 }

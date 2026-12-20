@@ -59,11 +59,18 @@ describe('startCheckout', () => {
     expect(window.location.href).toBe('https://checkout.stripe.test/x');
   });
 
-  it.each(['standard', 'premium', 'lifetime', 'tier_1'])('paying user (%s) → never a second checkout', async (tier) => {
+  it.each([['standard', 'has_subscription'], ['premium', 'has_subscription'], ['tier_1', 'has_subscription'], ['lifetime', 'lifetime_owner']])(
+    'paying user (%s) → never a second checkout (%s)', async (tier, code) => {
     profileTier = tier;
-    expect(await startCheckout('premium', { id: 'u1' })).toBe('already_paying');
-    expect(await startCheckout('lifetime', { id: 'u1' })).toBe('already_paying');
+    expect(await startCheckout('premium', { id: 'u1' })).toBe(code);
+    expect(await startCheckout('lifetime', { id: 'u1' })).toBe(code);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['lifetime_owner', 'has_subscription'])('server 409 %s is passed through', async (code) => {
+    profileTier = 'free';
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 409, json: async () => ({ code }) }) as any);
+    expect(await startCheckout('standard', { id: 'u1' })).toBe(code);
   });
 
   it('tier lookup fails → error, no checkout', async () => {

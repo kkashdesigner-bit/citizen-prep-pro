@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button';
-import { Check, Clock, Crown, ExternalLink, Infinity, Loader2, Sparkles, XCircle } from 'lucide-react';
+import { ArrowLeftRight, Check, Clock, Crown, ExternalLink, Infinity, Loader2, Sparkles, XCircle } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { SubscriptionTier } from '@/hooks/useSubscription';
 import { tierLabel } from '@/lib/subscriptionTiers';
@@ -28,13 +28,23 @@ export interface PlanCardProps {
   onManage: () => void;
   onCancel: () => void;
   onUpgrade: () => void;
+  /** Switch a subscription to the other monthly plan (stripe-portal change_plan). */
+  onChangePlan?: (tier: 'standard' | 'premium') => void;
+  /** Account never paid through Stripe: no billing portal to open. */
+  noCustomer?: boolean;
+  /** Formatted trial end date, when the subscription is trialing. */
+  trialEnd?: string | null;
 }
 
-export default function PlanCard({ tier, cancelPending, periodEnd, billingLoading, onManage, onCancel, onUpgrade }: PlanCardProps) {
+export default function PlanCard({ tier, cancelPending, periodEnd, billingLoading, onManage, onCancel, onUpgrade, onChangePlan, noCustomer, trialEnd }: PlanCardProps) {
   const { t } = useLanguage();
   const style = STYLE[tier] ?? STYLE.free;
   const Icon = style.icon;
   const isSubscription = tier === 'standard' || tier === 'premium';
+  const otherPlan = tier === 'standard' ? 'premium' : 'standard';
+  const badge = cancelPending && isSubscription
+    ? (periodEnd ? t('settings.plan.status.activeUntil').replace('{date}', periodEnd) : t('settings.plan.status.cancelPending'))
+    : t('settings.plan.status.active');
 
   const priceLine =
     tier === 'free' ? t('settings.plan.price.free')
@@ -53,7 +63,7 @@ export default function PlanCard({ tier, cancelPending, periodEnd, billingLoadin
             </div>
           </div>
           <span className={`text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-full ${cancelPending && isSubscription ? 'bg-orange-100 text-orange-700' : style.badge}`}>
-            {cancelPending && isSubscription ? t('settings.plan.status.cancelPending') : t('settings.plan.status.active')}
+            {badge}
           </span>
         </div>
 
@@ -69,6 +79,10 @@ export default function PlanCard({ tier, cancelPending, periodEnd, billingLoadin
               </p>
             </div>
           </div>
+        )}
+
+        {trialEnd && isSubscription && !cancelPending && (
+          <p className="mt-3 text-sm font-semibold text-[var(--dash-text)]">{t('settings.plan.trialUntil').replace('{date}', trialEnd)}</p>
         )}
 
         <ul className="mt-4 space-y-2">
@@ -90,7 +104,13 @@ export default function PlanCard({ tier, cancelPending, periodEnd, billingLoadin
         {tier === 'lifetime' && (
           <p className="text-sm text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeNote')}</p>
         )}
-        {isSubscription && (
+        {isSubscription && !cancelPending && onChangePlan && (
+          <Button onClick={() => onChangePlan(otherPlan)} variant="outline"
+            className="flex-1 border-[#0055A4]/30 text-[#0055A4] hover:bg-[#0055A4]/5 font-bold rounded-xl h-11 transition-all gap-2">
+            <ArrowLeftRight className="h-4 w-4" /> {t(`settings.plan.changeTo.${otherPlan}`)}
+          </Button>
+        )}
+        {isSubscription && !noCustomer && (
           <Button onClick={onManage} disabled={billingLoading}
             className="flex-1 bg-[#0055A4] hover:bg-[#1B6ED6] text-white font-bold rounded-xl h-11 shadow-[0_4px_14px_rgba(0,85,164,0.25)] transition-all gap-2">
             {billingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}

@@ -5,6 +5,7 @@
 // payment links (which charge immediately and don't support trials).
 
 import { supabase } from '@/integrations/supabase/client';
+import { callEdge } from '@/lib/edge';
 import { resolveTier } from '@/lib/subscriptionTiers';
 import type { SubscriptionTier } from '@/hooks/useSubscription';
 
@@ -16,7 +17,11 @@ export const PENDING_CHECKOUT_KEY = 'pending_checkout_tier';
 /** A pending checkout intent is only resumed within this window. */
 export const PENDING_CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
-export type CheckoutResult = 'redirected' | 'already_paying';
+/**
+ * 'has_subscription': already subscribed → change plan (stripe-portal) instead.
+ * 'lifetime_owner': already owns lifetime → no checkout at all.
+ */
+export type CheckoutResult = 'redirected' | 'has_subscription' | 'lifetime_owner';
 
 /** Current tier from the account (server-written). Throws if it can't be read. */
 export async function fetchCurrentTier(userId: string): Promise<SubscriptionTier> {
@@ -32,51 +37,37 @@ export async function fetchCurrentTier(userId: string): Promise<SubscriptionTier
 /** localStorage key read by SubscriptionSuccess to confirm the tier after payment. */
 export const PENDING_SUBSCRIPTION_KEY = 'pending_subscription_tier';
 
-// Public Supabase values (env-first, with safe public fallback — see client.ts).
-const SUPABASE_URL =
-  import.meta.env.VITE_SUPABASE_URL || 'https://jblhxpzqbbarpqstcbvq.supabase.co';
-const SUPABASE_ANON_KEY =
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpibGh4cHpxYmJhcnBxc3RjYnZxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA1NzMxMDIsImV4cCI6MjA4NjE0OTEwMn0.vrHjiLjI67zsTGzSooqkREEVrzUAC353iuI0nA-zrH8';
-
 type CheckoutUser = { id: string; email?: string | null };
 
 /**
  * Redirect to Stripe Checkout (subscriptions carry the server-side trial).
- * A user who already pays (any paid tier, lifetime included) is never sent to
- * a second checkout: the caller sends them to billing settings instead
- * ('already_paying'). Changing plan is a server action (stripe-portal).
+ * A user who already pays is never sent to a second checkout: subscribers get
+ * 'has_subscription' (change plan via stripe-portal), lifetime owners get
+ * 'lifetime_owner'. The server answers the same with a 409 { code }.
  */
 export async function startCheckout(tier: CheckoutTier, user: CheckoutUser): Promise<CheckoutResult> {
   const current = await fetchCurrentTier(user.id);
-  if (current !== 'free') return 'already_paying';
+  if (current === 'lifetime') return 'lifetime_owner';
+  if (current !== 'free') return 'has_subscription';
 
   localStorage.setItem(PENDING_SUBSCRIPTION_KEY, tier);
 
-  // Get the live access token from the current Supabase session
-  const { data: sessionData } = await supabase.auth.getSession();
-  const accessToken = sessionData?.session?.access_token;
-
-  if (!accessToken) {
-    throw new Error('Session expirée — veuillez vous reconnecter.');
+  let reply;
+  try {
+    reply = await callEdge<{ url?: string; code?: string; error?: string }>('create-checkout-session', {
+      tier,
+      return_url: window.location.origin,
+    });
+  } catch {
+    throw new Error('session_expired');
   }
-
-  const returnUrl = window.location.origin;
-
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/create-checkout-session`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-      apikey: SUPABASE_ANON_KEY,
-    },
-    body: JSON.stringify({ tier, return_url: returnUrl }),
-  });
-
-  const data = await res.json();
-
-  if (!res.ok || !data.url) {
-    throw new Error(data.error || 'Erreur lors de la création de la session de paiement.');
+  const { status, data } = reply;
+  if (status === 409 && (data?.code === 'lifetime_owner' || data?.code === 'has_subscription')) {
+    localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
+    return data.code;
+  }
+  if (status >= 400 || !data?.url) {
+    throw new Error(data?.error || 'checkout_failed');
   }
 
   window.location.href = data.url;

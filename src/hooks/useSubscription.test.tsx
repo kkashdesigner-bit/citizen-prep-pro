@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor, act } from '@testing-library/react';
 
 let mockAuth: { user: any; loading: boolean } = { user: null, loading: false };
 let responses: Array<{ data: any; error: any }> = [];
@@ -77,5 +77,14 @@ describe('useSubscription', () => {
     expect(result.current.tier).not.toBe('premium');
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.tier).toBe('free');
+  });
+
+  it('refresh() re-reads the tier (after a plan change)', async () => {
+    responses = [{ data: { subscription_tier: 'standard' }, error: null }];
+    const { result } = renderHook(() => useSubscription());
+    await waitFor(() => expect(result.current.tier).toBe('standard'));
+    responses = [{ data: { subscription_tier: 'premium' }, error: null }];
+    await act(async () => { await result.current.refresh(); });
+    await waitFor(() => expect(result.current.tier).toBe('premium'));
   });
 });

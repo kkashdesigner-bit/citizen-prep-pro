@@ -85,7 +85,9 @@ export default function TierMismatchPopup({
 
     if (isPaying) {
       onOpenChange(false);
-      navigate('/settings?tab=billing');
+      navigate(userTier === 'standard' || userTier === 'premium'
+        ? `/settings?tab=billing&change=${requiredTier}`
+        : '/settings?tab=billing');
       return;
     }
 
