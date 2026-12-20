@@ -53,13 +53,13 @@ export default function Auth() {
 
   /** After successful auth, resume checkout if pending, else honor redirect. */
   const routeAfterAuth = (defaultPath: string) => {
-    const pendingTier = getPendingCheckout();
-    if (pendingTier) {
+    const pending = getPendingCheckout();
+    if (pending) {
       clearPendingCheckout();
       supabase.auth.getUser().then(async ({ data }) => {
         // Shared rules: paying users go to billing settings; failures toast.
         const outcome = data.user
-          ? await checkout(pendingTier, { id: data.user.id, email: data.user.email })
+          ? await checkout(pending, { id: data.user.id, email: data.user.email })
           : 'failed';
         if (outcome === 'failed') navigate(defaultPath);
       });

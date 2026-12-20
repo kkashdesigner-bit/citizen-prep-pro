@@ -11,7 +11,8 @@ import { useCheckout } from '@/hooks/useCheckout';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { PRICE } from '@/lib/pricing';
+import { PRICES, formatEur } from '@/lib/pricing';
+import { levelLabel } from '@/lib/subscriptionTiers';
 
 interface TierMismatchPopupProps {
   open: boolean;
@@ -32,8 +33,9 @@ interface MismatchContent {
   ctaLabel: string;
 }
 
-function getContent(t: (k: string) => string, userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
-  const price = PRICE[requiredTier];
+function getContent(t: (k: string) => string, language: string, userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
+  // Monthly display price of the level that unlocks the feature (pricing v2).
+  const price = formatEur(PRICES[requiredTier === 'premium' ? 'complet' : 'essentiel'].monthly, language);
   const ctaLabel = t(`mismatch.cta.${requiredTier}`).replace('{price}', price);
   if (userTier === 'standard' && requiredTier === 'premium') {
     return {
@@ -67,13 +69,14 @@ export default function TierMismatchPopup({
 }: TierMismatchPopupProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [isProcessing, setIsProcessing] = useState(false);
   const checkout = useCheckout();
 
-  const content = getContent(t, userTier, requiredTier, featureLabel);
-  // A paying subscriber changes plan from billing settings, never through a
-  // second checkout (that would create a second subscription).
+  const content = getContent(t, language, userTier, requiredTier, featureLabel);
+  // Anyone with paid access sees "change plan". Whether that is a monthly plan
+  // change or a pass upgrade is decided by the server (409 has_subscription /
+  // has_pass), which useCheckout turns into the right Settings route.
   const isPaying = userTier === 'standard' || userTier === 'premium' || userTier === 'lifetime';
 
   const handleUpgrade = async () => {
@@ -83,16 +86,14 @@ export default function TierMismatchPopup({
       return;
     }
 
-    if (isPaying) {
+    if (userTier === 'lifetime') {
       onOpenChange(false);
-      navigate(userTier === 'standard' || userTier === 'premium'
-        ? `/settings?tab=billing&change=${requiredTier}`
-        : '/settings?tab=billing');
+      navigate('/settings?tab=billing');
       return;
     }
 
     setIsProcessing(true);
-    if ((await checkout(requiredTier, { id: user.id, email: user.email })) !== 'leaving') setIsProcessing(false);
+    if ((await checkout({ level: requiredTier === 'premium' ? 'complet' : 'essentiel', offer: 'monthly' }, { id: user.id, email: user.email })) !== 'leaving') setIsProcessing(false);
   };
 
   return (
@@ -127,7 +128,7 @@ export default function TierMismatchPopup({
           <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-100 rounded-xl p-4 mb-1">
             <div className="flex items-center gap-2 mb-2">
               <Crown className="w-4 h-4 text-amber-500" />
-              <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">Premium</span>
+              <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">{levelLabel(t, requiredTier === 'premium' ? 'complet' : 'essentiel', false)}</span>
             </div>
             <p className="text-sm text-slate-700 leading-relaxed">{content.benefit}</p>
           </div>

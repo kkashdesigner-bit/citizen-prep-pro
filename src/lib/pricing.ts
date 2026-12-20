@@ -1,16 +1,14 @@
 /**
- * Displayed prices — single source of truth for every sales surface.
- * LIFETIME must match the live Stripe price (STRIPE_LIFETIME_PRICE_ID).
- * LIFETIME_OLD is the former price shown crossed out (owner: it was charged).
+ * @deprecated pre-v2 display prices, still read by settings/PlanCard until the
+ * Settings rework. Every sales surface uses PRICES below.
  */
 export const PRICE = {
   standard: '6,99',
   premium: '10,99',
   lifetime: '30',
-  lifetimeOld: '99',
 } as const;
 
-/** Free trial on subscriptions (Standard and Premium), once per customer. */
+/** Free trial on monthly subscriptions only, once per customer. */
 export const TRIAL_DAYS = 3;
 
 /** Free tier: unique questions before the question-limit wall. */

@@ -1,97 +1,148 @@
 // Centralised Stripe checkout helpers.
 //
 // Uses a Supabase Edge Function (create-checkout-session) to create a
-// Stripe Checkout Session with a 3-day free trial, instead of direct
-// payment links (which charge immediately and don't support trials).
+// Stripe Checkout Session for a pricing-v2 selection { level, offer }.
+// The server holds the real prices and decides what an account may buy
+// (passes can be extended or upgraded); it answers with a 409 { code } when
+// the purchase is not possible.
 
 import { supabase } from '@/integrations/supabase/client';
 import { callEdge } from '@/lib/edge';
+import { track } from '@/lib/analytics';
 import { resolveTier } from '@/lib/subscriptionTiers';
-import type { SubscriptionTier } from '@/hooks/useSubscription';
+import type { Level } from '@/lib/pricing';
 
-export type CheckoutTier = 'standard' | 'premium' | 'lifetime';
+export type CheckoutOffer = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime' | 'upgrade_pass';
 
-/** localStorage key holding the tier a logged-out user wanted to buy (+ timestamp). */
+/** What the user chose to buy. Lifetime is always Complet. */
+export type CheckoutSelection = { level?: Level; offer: CheckoutOffer };
+
+const OFFERS: readonly CheckoutOffer[] = ['monthly', 'pass_3m', 'pass_exam', 'extension', 'lifetime', 'upgrade_pass'];
+const LEVELS: readonly Level[] = ['essentiel', 'complet'];
+
+/** localStorage key holding what a logged-out user wanted to buy (+ timestamp). */
 export const PENDING_CHECKOUT_KEY = 'pending_checkout_tier';
 
 /** A pending checkout intent is only resumed within this window. */
 export const PENDING_CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
 /**
- * 'has_subscription': already subscribed → change plan (stripe-portal) instead.
- * 'lifetime_owner': already owns lifetime → no checkout at all.
+ * 'redirected': on the way to Stripe.
+ * 'has_subscription': a monthly subscriber → change plan in billing instead.
+ * The other values are the server's refusals (409 / 400 { code }).
  */
-export type CheckoutResult = 'redirected' | 'has_subscription' | 'lifetime_owner';
+export type CheckoutResult =
+  | 'redirected'
+  | 'has_subscription'
+  | 'lower_level'
+  | 'has_pass'
+  | 'already_lifetime'
+  | 'nothing_to_upgrade'
+  | 'invalid_offer';
 
-/** Current tier from the account (server-written). Throws if it can't be read. */
-export async function fetchCurrentTier(userId: string): Promise<SubscriptionTier> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('subscription_tier')
-    .eq('id', userId)
-    .maybeSingle();
-  if (error) throw new Error(error.message || 'profile lookup failed');
-  return resolveTier(data as { subscription_tier?: string | null } | null);
-}
+const SERVER_CODES: ReadonlySet<string> = new Set([
+  'has_subscription', 'lower_level', 'has_pass', 'already_lifetime', 'nothing_to_upgrade', 'invalid_offer',
+]);
 
-/** localStorage key read by SubscriptionSuccess to confirm the tier after payment. */
+/** localStorage key read by SubscriptionSuccess to celebrate a purchase made from this browser. */
 export const PENDING_SUBSCRIPTION_KEY = 'pending_subscription_tier';
 
 type CheckoutUser = { id: string; email?: string | null };
 
 /**
- * Redirect to Stripe Checkout (subscriptions carry the server-side trial).
- * A user who already pays is never sent to a second checkout: subscribers get
- * 'has_subscription' (change plan via stripe-portal), lifetime owners get
- * 'lifetime_owner'. The server answers the same with a 409 { code }.
+ * Whether the account already has lifetime access (server-written).
+ * Reads get_my_access; on older backends, the legacy
+ * profiles.subscription_tier. Throws if the access can't be read.
  */
-export async function startCheckout(tier: CheckoutTier, user: CheckoutUser): Promise<CheckoutResult> {
-  const current = await fetchCurrentTier(user.id);
-  if (current === 'lifetime') return 'lifetime_owner';
-  if (current !== 'free') return 'has_subscription';
+export async function fetchIsLifetime(userId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('get_my_access');
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as { level?: string; access_until?: string | null } | null | undefined;
+    return row?.level === 'complet' && (row.access_until ?? null) === null;
+  }
+  if (error.code !== 'PGRST202') throw new Error(error.message || 'access lookup failed');
+  const fb = await supabase
+    .from('profiles')
+    .select('subscription_tier')
+    .eq('id', userId)
+    .maybeSingle();
+  if (fb.error) throw new Error(fb.error.message || 'profile lookup failed');
+  return resolveTier(fb.data as { subscription_tier?: string | null } | null) === 'lifetime';
+}
 
-  localStorage.setItem(PENDING_SUBSCRIPTION_KEY, tier);
+/**
+ * Redirect to Stripe Checkout for a selection. A lifetime owner is never sent
+ * to a checkout ('already_lifetime'); everything else is decided by the server.
+ */
+export async function startCheckout(selection: CheckoutSelection, user: CheckoutUser): Promise<CheckoutResult> {
+  if (await fetchIsLifetime(user.id)) return 'already_lifetime';
+
+  const { level, offer } = selection;
+  localStorage.setItem(PENDING_SUBSCRIPTION_KEY, level ? `${level}:${offer}` : offer);
 
   let reply;
   try {
     reply = await callEdge<{ url?: string; code?: string; error?: string }>('create-checkout-session', {
-      tier,
+      ...(level ? { level } : {}),
+      offer,
       return_url: window.location.origin,
     });
   } catch {
+    localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
     throw new Error('session_expired');
   }
   const { status, data } = reply;
-  if (status === 409 && (data?.code === 'lifetime_owner' || data?.code === 'has_subscription')) {
-    localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
-    return data.code;
+  if (status === 409 || status === 400) {
+    // 'lifetime_owner' is the former name of 'already_lifetime'.
+    const code = data?.code === 'lifetime_owner' ? 'already_lifetime' : data?.code;
+    if (code && SERVER_CODES.has(code)) {
+      localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
+      return code as CheckoutResult;
+    }
   }
   if (status >= 400 || !data?.url) {
+    localStorage.removeItem(PENDING_SUBSCRIPTION_KEY);
     throw new Error(data?.error || 'checkout_failed');
   }
 
+  track('checkout_started', { ...(level ? { level } : {}), offer });
   window.location.href = data.url;
   return 'redirected';
 }
 
-/** Remember which tier a logged-out user wanted, so we can resume after auth. */
-export function setPendingCheckout(tier: CheckoutTier): void {
-  localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ tier, at: Date.now() }));
+/** Remember what a logged-out user wanted, so we can resume after auth. */
+export function setPendingCheckout(selection: CheckoutSelection): void {
+  const { level, offer } = selection;
+  localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ ...(level ? { level } : {}), offer, at: Date.now() }));
 }
 
+const LEGACY_SELECTION: CheckoutSelection = { level: 'complet', offer: 'monthly' };
+const LEGACY_TIERS = new Set(['standard', 'premium', 'lifetime']);
+
 /**
- * Return (without clearing) a pending checkout tier set less than 30 minutes
- * ago. Expired or malformed entries are cleared.
+ * Return (without clearing) a pending checkout set less than 30 minutes ago.
+ * The older { tier, at } format is read as Complet monthly while fresh. A
+ * bare tier string has no time, so its age is unknown and it is dropped.
+ * Expired or malformed entries are cleared.
  */
-export function getPendingCheckout(): CheckoutTier | null {
+export function getPendingCheckout(): CheckoutSelection | null {
   const raw = localStorage.getItem(PENDING_CHECKOUT_KEY);
   if (!raw) return null;
   try {
-    const { tier, at } = JSON.parse(raw) as { tier?: string; at?: number };
-    const valid = (tier === 'standard' || tier === 'premium' || tier === 'lifetime')
-      && typeof at === 'number' && Date.now() - at <= PENDING_CHECKOUT_TTL_MS;
-    if (valid) return tier as CheckoutTier;
-  } catch { /* old or malformed entry */ }
+    const parsed = JSON.parse(raw) as { tier?: string; level?: string; offer?: string; at?: number };
+    const fresh = typeof parsed.at === 'number' && Date.now() - parsed.at <= PENDING_CHECKOUT_TTL_MS;
+    if (fresh && parsed.offer !== undefined) {
+      const offerOk = OFFERS.includes(parsed.offer as CheckoutOffer);
+      const levelOk = parsed.level === undefined || LEVELS.includes(parsed.level as Level);
+      if (offerOk && levelOk) {
+        return parsed.level
+          ? { level: parsed.level as Level, offer: parsed.offer as CheckoutOffer }
+          : { offer: parsed.offer as CheckoutOffer };
+      }
+    } else if (fresh && parsed.tier && LEGACY_TIERS.has(parsed.tier)) {
+      return { ...LEGACY_SELECTION };
+    }
+  } catch { /* malformed entry */ }
   localStorage.removeItem(PENDING_CHECKOUT_KEY);
   return null;
 }

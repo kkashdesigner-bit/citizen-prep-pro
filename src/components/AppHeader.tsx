@@ -14,7 +14,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ReactNode } from 'react';
 import Logo from '@/components/Logo';
 import NotificationBell from '@/components/notifications/NotificationBell';
-import { tierLabel } from '@/lib/subscriptionTiers';
+import { levelLabel } from '@/lib/subscriptionTiers';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { LANGUAGES, Language } from '@/lib/types';
 
@@ -28,7 +28,7 @@ interface AppHeaderProps {
 export default function AppHeader({ pageTitle, pageIcon, backTo = '/learn', backLabel = 'Tableau de bord' }: AppHeaderProps) {
     const { user, displayName, avatarUrl, signOut } = useAuth();
     const { profile: userProfile } = useUserProfile();
-    const { tier, isPremium, isStandardOrAbove } = useSubscription();
+    const { level, isLifetime, isComplet, isEssentielOrAbove } = useSubscription();
     const streak = useStreak();
     const { language, setLanguage, t } = useLanguage();
     const navigate = useNavigate();
@@ -45,11 +45,11 @@ export default function AppHeader({ pageTitle, pageIcon, backTo = '/learn', back
         ? finalDisplayName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2)
         : '??';
 
-    const tierConfig = isPremium
-        ? { label: tierLabel(t, tier), icon: <Crown className="h-3 w-3" />, color: 'bg-amber-100 text-amber-700 border-amber-200' }
-        : isStandardOrAbove
-            ? { label: tierLabel(t, tier), icon: <Sparkles className="h-3 w-3" />, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' }
-            : { label: tierLabel(t, 'free'), icon: null, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' };
+    const tierConfig = isComplet
+        ? { label: levelLabel(t, level, isLifetime), icon: <Crown className="h-3 w-3" />, color: 'bg-amber-100 text-amber-700 border-amber-200' }
+        : isEssentielOrAbove
+            ? { label: levelLabel(t, level), icon: <Sparkles className="h-3 w-3" />, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' }
+            : { label: levelLabel(t, 'free'), icon: null, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' };
 
     return (
         <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-xl border-b border-slate-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">

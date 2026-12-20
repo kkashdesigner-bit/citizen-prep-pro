@@ -1,5 +1,6 @@
 import { Helmet } from 'react-helmet-async';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { PRICES } from '@/lib/pricing';
 
 interface SEOHeadProps {
     titleKey?: string;
@@ -19,6 +20,9 @@ interface SEOHeadProps {
 
 const SITE_NAME = 'GoCivique';
 const BASE_URL = 'https://www.gocivique.fr';
+
+/** Schema.org price string from cents, e.g. 6999 → "69.99". */
+const schemaPrice = (cents: number) => (cents / 100).toFixed(2);
 const DEFAULT_OG_IMAGE = `${BASE_URL}/gocivique-og-image.png`;
 const OG_IMAGE_WIDTH = 1200;
 const OG_IMAGE_HEIGHT = 630;
@@ -126,18 +130,26 @@ export default function SEOHead({
             },
             {
                 "@type": "Offer",
-                "price": "6.99",
+                "price": schemaPrice(PRICES.essentiel.monthly),
                 "priceCurrency": "EUR",
-                "name": "Standard",
-                "description": "Examens illimités, parcours complet 1→100, suivi de progression",
+                "name": "Essentiel",
+                "description": "Mensuel — examens illimités, parcours complet 1→100, suivi de progression",
                 "availability": "https://schema.org/InStock"
             },
             {
                 "@type": "Offer",
-                "price": "30",
+                "price": schemaPrice(PRICES.complet.monthly),
                 "priceCurrency": "EUR",
-                "name": "Accès à Vie",
-                "description": "Paiement unique — toutes les fonctionnalités Premium à vie",
+                "name": "Complet",
+                "description": "Mensuel — tout Essentiel, plus entraînement par catégorie et traductions",
+                "availability": "https://schema.org/InStock"
+            },
+            {
+                "@type": "Offer",
+                "price": schemaPrice(PRICES.complet.lifetime),
+                "priceCurrency": "EUR",
+                "name": "Accès à vie",
+                "description": "Paiement unique — accès Complet à vie",
                 "availability": "https://schema.org/InStock"
             }
         ],
@@ -194,16 +206,16 @@ export default function SEOHead({
             },
             {
                 "@type": "Offer",
-                "price": "6.99",
+                "price": schemaPrice(PRICES.essentiel.monthly),
                 "priceCurrency": "EUR",
-                "description": "Standard mensuel — Examens illimités, parcours complet",
+                "description": "Essentiel mensuel — examens illimités, parcours complet",
                 "availability": "https://schema.org/InStock"
             },
             {
                 "@type": "Offer",
-                "price": "30",
+                "price": schemaPrice(PRICES.complet.lifetime),
                 "priceCurrency": "EUR",
-                "description": "Accès à Vie — paiement unique, toutes fonctionnalités Premium",
+                "description": "Accès à vie — paiement unique, accès Complet",
                 "availability": "https://schema.org/InStock"
             }
         ]

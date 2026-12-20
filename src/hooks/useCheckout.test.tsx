@@ -3,49 +3,84 @@ import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
-let result = 'redirected';
+let result: string = 'redirected';
+const startMock = vi.fn(async (..._a: any[]) => result);
 const toastInfo = vi.fn();
-vi.mock('@/lib/checkout', () => ({ startCheckout: async () => result }));
+const toastError = vi.fn();
+vi.mock('@/lib/checkout', () => ({ startCheckout: (...a: any[]) => startMock(...a) }));
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k }) }));
-vi.mock('sonner', () => ({ toast: { info: (...a: any[]) => toastInfo(...a), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { info: (...a: any[]) => toastInfo(...a), error: (...a: any[]) => toastError(...a) } }));
 
 import { useCheckout } from './useCheckout';
 
 const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter initialEntries={['/']}>{children}</MemoryRouter>;
 function useBoth() { return { go: useCheckout(), loc: useLocation() }; }
 
+async function run(selection: any) {
+  const { result: r } = renderHook(useBoth, { wrapper });
+  let out: any;
+  await act(async () => { out = await r.current.go(selection, { id: 'u1' }); });
+  return { out, path: r.current.loc.pathname + r.current.loc.search };
+}
+
 describe('useCheckout', () => {
-  beforeEach(() => toastInfo.mockClear());
+  beforeEach(() => { toastInfo.mockClear(); toastError.mockClear(); startMock.mockClear(); });
 
-  it('free user → leaving for Stripe', async () => {
+  it('passes the selection through and leaves for Stripe', async () => {
     result = 'redirected';
-    const { result: r } = renderHook(useBoth, { wrapper });
-    let out; await act(async () => { out = await r.current.go('standard', { id: 'u1' }); });
+    const { out } = await run({ level: 'complet', offer: 'pass_3m' });
     expect(out).toBe('leaving');
+    expect(startMock).toHaveBeenCalledWith({ level: 'complet', offer: 'pass_3m' }, { id: 'u1' });
   });
 
-  it('subscriber choosing the other plan → billing with the change-plan confirmation', async () => {
+  it('monthly subscriber choosing another monthly → billing with the change-plan confirmation', async () => {
     result = 'has_subscription';
-    const { result: r } = renderHook(useBoth, { wrapper });
-    let out; await act(async () => { out = await r.current.go('premium', { id: 'u1' }); });
+    const { out, path } = await run({ level: 'complet', offer: 'monthly' });
     expect(out).toBe('billing');
-    expect(r.current.loc.pathname + r.current.loc.search).toBe('/settings?tab=billing&change=premium');
+    expect(path).toBe('/settings?tab=billing&change=premium');
   });
 
-  it('subscriber choosing lifetime → billing with an explanation (no checkout)', async () => {
+  it('subscriber choosing a one-time offer → billing with an explanation', async () => {
     result = 'has_subscription';
-    const { result: r } = renderHook(useBoth, { wrapper });
-    await act(async () => { await r.current.go('lifetime', { id: 'u1' }); });
-    expect(r.current.loc.search).toBe('?tab=billing');
+    const { path } = await run({ level: 'complet', offer: 'lifetime' });
+    expect(path).toBe('/settings?tab=billing');
     expect(toastInfo).toHaveBeenCalledWith('checkout.subscriberLifetime');
   });
 
-  it('lifetime owner → told it is all included, stays put', async () => {
-    result = 'lifetime_owner';
-    const { result: r } = renderHook(useBoth, { wrapper });
-    let out; await act(async () => { out = await r.current.go('premium', { id: 'u1' }); });
+  it('has_pass → explains how to extend and opens billing', async () => {
+    result = 'has_pass';
+    const { out, path } = await run({ level: 'complet', offer: 'pass_3m' });
+    expect(out).toBe('billing');
+    expect(path).toBe('/settings?tab=billing');
+    expect(toastInfo).toHaveBeenCalledWith('pricing.err.has_pass');
+  });
+
+  it('lower_level → explanation, opens billing', async () => {
+    result = 'lower_level';
+    const { path } = await run({ level: 'essentiel', offer: 'monthly' });
+    expect(toastInfo).toHaveBeenCalledWith('pricing.err.lower_level');
+    expect(path).toBe('/settings?tab=billing');
+  });
+
+  it('already_lifetime → told it is all included, stays put', async () => {
+    result = 'already_lifetime';
+    const { out, path } = await run({ level: 'complet', offer: 'monthly' });
     expect(out).toBe('owned');
-    expect(toastInfo).toHaveBeenCalledWith('checkout.lifetimeOwner');
-    expect(r.current.loc.pathname).toBe('/');
+    expect(toastInfo).toHaveBeenCalledWith('pricing.err.already_lifetime');
+    expect(path).toBe('/');
+  });
+
+  it.each(['nothing_to_upgrade', 'invalid_offer'])('%s → generic error toast', async (code) => {
+    result = code;
+    const { out } = await run({ offer: 'upgrade_pass' });
+    expect(out).toBe('failed');
+    expect(toastError).toHaveBeenCalledWith('pricing.err.generic');
+  });
+
+  it('a thrown error → checkout error toast', async () => {
+    startMock.mockImplementationOnce(async () => { throw new Error('x'); });
+    const { out } = await run({ level: 'complet', offer: 'monthly' });
+    expect(out).toBe('failed');
+    expect(toastError).toHaveBeenCalledWith('gate.checkoutError');
   });
 });

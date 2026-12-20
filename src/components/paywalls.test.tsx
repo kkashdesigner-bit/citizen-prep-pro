@@ -4,9 +4,14 @@ import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k, language: 'fr' }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: 'x@y.z' }, loading: false, signOut: vi.fn() }) }));
-vi.mock('@/hooks/useSubscription', () => ({
-  useSubscription: () => ({ tier: 'free', isPremium: false, isStandardOrAbove: false, uniqueQuestionsAnswered: 220, loading: false }),
-}));
+const FREE_SUB = {
+  tier: 'free', level: 'free', isLifetime: false, isComplet: false, isEssentielOrAbove: false,
+  isPremium: false, isStandardOrAbove: false, uniqueQuestionsAnswered: 220, loading: false,
+};
+let sub: any = FREE_SUB;
+vi.mock('@/hooks/useSubscription', () => ({ useSubscription: () => sub }));
+const trackMock = vi.fn();
+vi.mock('@/lib/analytics', () => ({ track: (...a: unknown[]) => trackMock(...a) }));
 vi.mock('@/hooks/useUserProfile', () => ({ useUserProfile: () => ({ profile: null, loading: false }) }));
 vi.mock('embla-carousel-react', () => ({ default: () => [() => {}, undefined] }));
 
@@ -16,27 +21,54 @@ import PostQuizNudge from './PostQuizNudge';
 import TierMismatchPopup from './TierMismatchPopup';
 import TierInfoPopup from './TierInfoPopup';
 import { waitFor } from '@testing-library/react';
+import { beforeEach } from 'vitest';
 
-const FORBIDDEN = [/vidéo/i, /video/i, /Fondateur/i, /anticipé/i, /(^|[^,\d])99\s*€/, /Rembours/i, /6 mois/i];
+const FORBIDDEN = [/vidéo/i, /video/i, /Fondateur/i, /anticipé/i, /(^|[^,\d])99\s*€/, /(^|[^,\d])30\s*€/, /Rembours/i, /6 mois/i];
 const noForbidden = () => {
   const text = document.body.textContent || '';
   for (const re of FORBIDDEN) expect(text).not.toMatch(re);
+  for (const el of Array.from(document.body.querySelectorAll('*'))) {
+    expect(String((el as HTMLElement).className)).not.toMatch(/line-through/);
+  }
 };
 
 describe('paywall text', () => {
-  it('SubscriptionGate: i18n text, shared prices, no removed claims', () => {
-    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
+  beforeEach(() => { sub = FREE_SUB; trackMock.mockClear(); });
+
+  it('SubscriptionGate: i18n text, pricing v2 offer, no removed claims', () => {
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" context="exam_limit" /></MemoryRouter>);
     expect(screen.getByText('gate.title')).toBeInTheDocument();
-    expect(screen.getAllByText(/^30\s*€$/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/^6,99\s*€$/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('plan.periodLabel.subscription').length).toBe(2);
+    expect(screen.getByText('gate.ctx.examLimit')).toBeInTheDocument();
+    expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
+    expect(screen.getAllByText(/^29,99\s*€$/).length).toBe(1);
+    expect(screen.getAllByText(/^44,99\s*€$/).length).toBe(1);
+    expect(screen.getByText('pricing.lifetime.banner')).toBeInTheDocument();
+    expect(screen.getByRole('switch')).toBeInTheDocument();
     expect(screen.queryByText(/Débloquez/)).toBeNull();
+    expect(trackMock).toHaveBeenCalledWith('paywall_seen', { context: 'exam_limit' });
     noForbidden();
   });
 
-  it('SubscriptionLimitWall: lifetime at 30 €, 220 limit, settings reachable', () => {
+  it('SubscriptionGate: a Complet feature never offers Essentiel', () => {
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="premium" /></MemoryRouter>);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
+  });
+
+  it('SubscriptionGate: hidden for users who already have the level', () => {
+    sub = { ...FREE_SUB, level: 'essentiel', isEssentielOrAbove: true, isStandardOrAbove: true };
+    const { unmount } = render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
+    expect(screen.queryByText('gate.title')).toBeNull();
+    unmount();
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="premium" /></MemoryRouter>);
+    expect(screen.getByText('gate.title')).toBeInTheDocument();
+  });
+
+  it('SubscriptionLimitWall: pricing v2 offer, 220 limit, settings reachable', () => {
     render(<MemoryRouter><SubscriptionLimitWall /></MemoryRouter>);
-    expect(screen.getAllByText(/30\s*€/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
+    expect(screen.getByText('pricing.lifetime.banner')).toBeInTheDocument();
+    expect(screen.getByText('wall.logout')).toBeInTheDocument();
     expect(screen.getByText('220 / 220')).toBeInTheDocument();
     expect(screen.getByText('wall.settings')).toBeInTheDocument();
     noForbidden();

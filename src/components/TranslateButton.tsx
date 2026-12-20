@@ -131,7 +131,7 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
     }
 
     setIsProcessing(true);
-    if ((await checkout('premium', { id: user.id, email: user.email })) !== 'leaving') {
+    if ((await checkout({ level: 'complet', offer: 'monthly' }, { id: user.id, email: user.email })) !== 'leaving') {
       setIsProcessing(false);
       setShowPopup(false);
     }

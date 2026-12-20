@@ -13,9 +13,9 @@ describe('useResumeCheckout', () => {
   beforeEach(() => { localStorage.clear(); checkoutMock.mockClear(); mockUser = { id: 'u1', email: 'a@b.c' }; });
 
   it('resumes a fresh pending checkout once, through the shared checkout rules', async () => {
-    setPendingCheckout('premium');
+    setPendingCheckout({ level: 'complet', offer: 'pass_exam' });
     const { rerender } = renderHook(() => useResumeCheckout());
-    await waitFor(() => expect(checkoutMock).toHaveBeenCalledWith('premium', { id: 'u1', email: 'a@b.c' }));
+    await waitFor(() => expect(checkoutMock).toHaveBeenCalledWith({ level: 'complet', offer: 'pass_exam' }, { id: 'u1', email: 'a@b.c' }));
     rerender();
     expect(checkoutMock).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(PENDING_CHECKOUT_KEY)).toBeNull();

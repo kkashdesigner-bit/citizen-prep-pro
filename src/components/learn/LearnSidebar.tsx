@@ -17,7 +17,7 @@ import { motion } from 'framer-motion';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { LANGUAGES, Language } from '@/lib/types';
-import { tierLabel } from '@/lib/subscriptionTiers';
+import { levelLabel } from '@/lib/subscriptionTiers';
 
 
 const NAV_ITEMS = [
@@ -46,7 +46,7 @@ export default function LearnSidebar() {
   const navigate = useNavigate();
   const { user, displayName: authDisplayName, avatarUrl } = useAuth();
   const { profile } = useUserProfile();
-  const { tier } = useSubscription();
+  const { level, isLifetime } = useSubscription();
   const { language, setLanguage, t } = useLanguage();
 
   const isActive = (item: { path: string; key: string }) => {
@@ -180,7 +180,7 @@ export default function LearnSidebar() {
               </Avatar>
               <div className="flex flex-col text-left">
                 <span className="text-sm font-bold text-[var(--dash-text)] truncate max-w-[120px]">{displayName}</span>
-                <span className="text-[10px] font-semibold text-[#EF4135] uppercase tracking-wider">{tierLabel(t, tier)}</span>
+                <span className="text-[10px] font-semibold text-[#EF4135] uppercase tracking-wider">{levelLabel(t, level, isLifetime)}</span>
               </div>
             </div>
 

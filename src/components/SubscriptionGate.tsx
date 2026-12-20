@@ -1,17 +1,12 @@
-import { useState, useEffect, useCallback, forwardRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import useEmblaCarousel from 'embla-carousel-react';
-import { Button } from '@/components/ui/button';
+import { useEffect, forwardRef } from 'react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Check, ArrowRight, Loader2, X, CheckCircle2, Lock, Crown, Sparkles, Infinity, CalendarDays } from 'lucide-react';
-import { useAuth } from '@/hooks/useAuth';
+import { X, CheckCircle2, Lock, CalendarDays } from 'lucide-react';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { setPendingCheckout } from '@/lib/checkout';
-import { useCheckout } from '@/hooks/useCheckout';
-import { PLANS, type PlanKey } from '@/lib/plans';
-import { toast } from 'sonner';
+import { usePlanCheckout } from '@/hooks/usePlanCheckout';
+import PricingGrid from '@/components/pricing/PricingGrid';
+import { track } from '@/lib/analytics';
 
 /** Which blocked feature opened the gate — drives a benefit-specific pitch. */
 export type GateContext = 'exam_limit' | 'category_training' | 'revision' | 'classes';
@@ -26,31 +21,25 @@ const CONTEXT_KEY: Record<GateContext, string> = {
 interface SubscriptionGateProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Legacy tier names: 'standard' → Essentiel or above, 'premium' → Complet. */
   requiredTier?: 'standard' | 'premium';
   featureLabel?: string;
   context?: GateContext;
 }
 
-const PLAN_ICON: Record<PlanKey, JSX.Element> = {
-  standard: <Sparkles className="w-4 h-4" />,
-  premium: <Crown className="w-4 h-4" />,
-  lifetime: <Infinity className="w-4 h-4" />,
-};
-
-const planGradient = (id: PlanKey) =>
-  id === 'lifetime' ? 'linear-gradient(135deg, #7C3AED, #4F46E5)'
-  : id === 'premium' ? 'linear-gradient(135deg, #D97706, #B45309)'
-  : 'linear-gradient(135deg, #0055A4, #1B6ED6)';
-
 const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
   function SubscriptionGate({ open, onOpenChange, requiredTier = 'standard', featureLabel, context }, ref) {
-    const navigate = useNavigate();
-    const { user } = useAuth();
     const { t } = useLanguage();
-    const { isPremium, isStandardOrAbove } = useSubscription();
+    const { isComplet, isEssentielOrAbove } = useSubscription();
     const { profile } = useUserProfile();
-    const [isProcessingPlan, setIsProcessingPlan] = useState<PlanKey | null>(null);
-    const checkout = useCheckout();
+    const { busyOffer, choose } = usePlanCheckout(() => onOpenChange(false));
+
+    // Never show a wall to someone who already has what they're reaching for.
+    const hidden = requiredTier === 'premium' ? isComplet : isEssentielOrAbove;
+
+    useEffect(() => {
+      if (open && !hidden) track('paywall_seen', { context: context ?? null });
+    }, [open, hidden, context]);
 
     // Honest urgency: the user's own prefecture date, never a manufactured clock.
     const examDays = (() => {
@@ -63,51 +52,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
     })();
     const contextText = context ? t(CONTEXT_KEY[context]) : null;
 
-    // Plans that would actually unlock the gated feature.
-    const availablePlans: PlanKey[] =
-      requiredTier === 'premium' ? ['premium', 'lifetime'] : ['standard', 'premium', 'lifetime'];
-    // Open centered on the "recommended" plan.
-    const startIndex = Math.max(0, availablePlans.indexOf('premium'));
-
-    // Embla carousel — swipe on mobile, static (drag off) on desktop.
-    const [emblaRef, emblaApi] = useEmblaCarousel({
-      align: 'center',
-      containScroll: 'trimSnaps',
-      startIndex,
-      breakpoints: { '(min-width: 768px)': { active: false } },
-    });
-    const [selectedIndex, setSelectedIndex] = useState(startIndex);
-    const onSelect = useCallback(() => {
-      if (emblaApi) setSelectedIndex(emblaApi.selectedScrollSnap());
-    }, [emblaApi]);
-    useEffect(() => {
-      if (!emblaApi) return;
-      onSelect();
-      emblaApi.on('select', onSelect);
-      emblaApi.on('reInit', onSelect);
-      return () => { emblaApi.off('select', onSelect); emblaApi.off('reInit', onSelect); };
-    }, [emblaApi, onSelect]);
-
-    // Never show a wall to someone who already has what they're reaching for.
-    if (isPremium) return null;
-    if (requiredTier === 'standard' && isStandardOrAbove) return null;
-
-    const handleSubscribePlan = async (planKey: PlanKey) => {
-      if (!user) {
-        setPendingCheckout(planKey);
-        onOpenChange(false);
-        navigate('/auth?intent=checkout');
-        return;
-      }
-      setIsProcessingPlan(planKey);
-      const outcome = await checkout(planKey, { id: user.id, email: user.email });
-      if (outcome !== 'leaving') {
-        setIsProcessingPlan(null);
-        onOpenChange(false);
-      }
-    };
-
-    const selectedPlan = availablePlans[selectedIndex] ?? availablePlans[0];
+    if (hidden) return null;
 
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -151,89 +96,12 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
           </div>
 
           {/* ─── Body ─── */}
-          <div className="p-5 md:p-6 bg-slate-50">
-
-            {/* Embla viewport */}
-            <div className="overflow-hidden" ref={emblaRef}>
-              <div className="flex gap-4 py-3 md:py-1">
-                {availablePlans.map((id, idx) => {
-                  const p = PLANS[id];
-                  const isSel = idx === selectedIndex;
-                  const isPremiumPlan = id === 'premium';
-                  const isLifetimePlan = id === 'lifetime';
-                  return (
-                    <div
-                      key={id}
-                      className={`relative shrink-0 flex-[0_0_82%] sm:flex-[0_0_60%] md:flex-[0_0_calc(33.333%-0.75rem)] bg-white rounded-2xl border p-5 flex flex-col justify-between shadow-sm transition-all duration-300
-                        ${isLifetimePlan ? 'border-purple-500/50' : isPremiumPlan ? 'border-amber-500/50' : 'border-slate-200'}
-                        ${isSel ? 'md:ring-0 ring-2 ring-offset-1 scale-[1.0]' : 'opacity-95 md:opacity-100'}`}
-                      style={isSel ? { boxShadow: `0 10px 30px -10px ${p.color}55` } : undefined}
-                    >
-                      {isLifetimePlan && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">{t('gate.badge.bestValue')}</span>
-                      )}
-                      {isPremiumPlan && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">{t('gate.badge.popular')}</span>
-                      )}
-
-                      <div>
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className="w-7 h-7 rounded-lg flex items-center justify-center font-bold" style={{ backgroundColor: `${p.color}15`, color: p.color }}>
-                            {PLAN_ICON[id]}
-                          </span>
-                          <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">{t(p.nameKey)}</h3>
-                        </div>
-                        <div className="mb-1 flex items-baseline gap-1">
-                          <span className="text-2xl font-black text-slate-900">{`${p.price} €`}</span>
-                          <span className="text-xs text-slate-400 font-semibold">{t(p.periodKey)}</span>
-                        </div>
-                        <p className="text-[10px] text-slate-400 font-semibold mb-4 leading-normal">{t(p.periodLabelKey)}</p>
-                        <div className="space-y-2.5 mb-5 border-t border-slate-100 pt-3.5">
-                          {p.featureKeys.map((feat, i) => (
-                            <div key={i} className="flex items-start gap-2">
-                              <Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
-                              <span className="text-xs text-slate-600 leading-snug">{t(feat)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Per-card CTA — desktop only (mobile uses the single confirm bar) */}
-                      <Button
-                        disabled={isProcessingPlan !== null}
-                        onClick={() => handleSubscribePlan(id)}
-                        className="hidden md:flex w-full text-white rounded-xl font-bold text-xs h-10 shadow-sm transition-all hover:scale-[1.01] active:scale-[0.99] mt-auto"
-                        style={{ background: planGradient(id) }}
-                      >
-                        {isProcessingPlan === id ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{t(p.ctaKey)}<ArrowRight className="w-3.5 h-3.5 ml-1.5" /></>}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Mobile: tracking dots + single confirm button */}
-            <div className="md:hidden">
-              <div className="flex items-center justify-center gap-1.5 mt-3">
-                {availablePlans.map((_, i) => (
-                  <button
-                    key={i}
-                    onClick={() => emblaApi?.scrollTo(i)}
-                    aria-label={t('gate.planDot').replace('{n}', String(i + 1))}
-                    className={`h-1.5 rounded-full transition-all ${i === selectedIndex ? 'w-5 bg-[#0055A4]' : 'w-1.5 bg-slate-300'}`}
-                  />
-                ))}
-              </div>
-              <Button
-                disabled={isProcessingPlan !== null}
-                onClick={() => handleSubscribePlan(selectedPlan)}
-                className="w-full mt-4 text-white rounded-xl font-bold text-sm h-12 shadow-md transition-all active:scale-[0.99]"
-                style={{ background: planGradient(selectedPlan) }}
-              >
-                {isProcessingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{t(PLANS[selectedPlan].ctaKey)} — {t(PLANS[selectedPlan].nameKey)}<ArrowRight className="w-4 h-4 ml-2" /></>}
-              </Button>
-            </div>
+          <div className="p-5 md:p-6 bg-slate-50 max-h-[70vh] overflow-y-auto">
+            <PricingGrid
+              onSelect={choose}
+              requiredLevel={requiredTier === 'premium' ? 'complet' : undefined}
+              busyOffer={busyOffer}
+            />
 
             {/* Free plan comparison + secure payment */}
             <div className="mt-5 rounded-2xl bg-white border border-slate-200/80 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-sm">

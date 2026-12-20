@@ -18,11 +18,11 @@ export function useResumeCheckout(): boolean {
 
   useEffect(() => {
     if (loading || !user || fired.current) return;
-    const tier = getPendingCheckout();
-    if (!tier) return;
+    const selection = getPendingCheckout();
+    if (!selection) return;
     fired.current = true;
     clearPendingCheckout();
-    void checkout(tier, { id: user.id, email: user.email });
+    void checkout(selection, { id: user.id, email: user.email });
   }, [user, loading, checkout]);
 
   // True while a redirect is pending so callers can show a spinner / skip nav.
