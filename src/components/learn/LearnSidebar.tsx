@@ -17,6 +17,7 @@ import { motion } from 'framer-motion';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { LANGUAGES, Language } from '@/lib/types';
+import { tierLabel } from '@/lib/subscriptionTiers';
 
 
 const NAV_ITEMS = [
@@ -46,7 +47,7 @@ export default function LearnSidebar() {
   const { user, displayName: authDisplayName, avatarUrl } = useAuth();
   const { profile } = useUserProfile();
   const { tier } = useSubscription();
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
 
   const isActive = (item: { path: string; key: string }) => {
     if (item.path === '/learn' && item.key === 'dashboard') {
@@ -59,7 +60,6 @@ export default function LearnSidebar() {
 
   const displayName = authDisplayName || profile?.first_name || user?.email?.split('@')[0] || 'Étudiant';
   const finalAvatarUrl = profile?.avatar_url || avatarUrl;
-  const tierLabels: Record<string, string> = { free: 'Gratuit', standard: 'Standard', premium: 'Premium' };
 
   // Combined progression: average of category mastery (weighted 70%) + exam pass rate (30%)
   const activeDomains = domainMastery.filter(d => d.total > 0);
@@ -180,7 +180,7 @@ export default function LearnSidebar() {
               </Avatar>
               <div className="flex flex-col text-left">
                 <span className="text-sm font-bold text-[var(--dash-text)] truncate max-w-[120px]">{displayName}</span>
-                <span className="text-[10px] font-semibold text-[#EF4135] uppercase tracking-wider">{tierLabels[tier] || 'Gratuit'}</span>
+                <span className="text-[10px] font-semibold text-[#EF4135] uppercase tracking-wider">{tierLabel(t, tier)}</span>
               </div>
             </div>
 

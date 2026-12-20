@@ -151,12 +151,14 @@ const TIER_EMOJI: Record<SubscriptionTier, string> = {
   free: '🎓',
   standard: '✨',
   premium: '👑',
+  lifetime: '♾️',
 };
 
 const TIER_COLORS: Record<SubscriptionTier, { bg: string; border: string; accent: string }> = {
   free: { bg: 'bg-blue-50', border: 'border-blue-200', accent: '#1764ac' },
   standard: { bg: 'bg-indigo-50', border: 'border-indigo-200', accent: '#4F46E5' },
   premium: { bg: 'bg-amber-50', border: 'border-amber-200', accent: '#D97706' },
+  lifetime: { bg: 'bg-violet-50', border: 'border-violet-200', accent: '#7C3AED' },
 };
 
 export default function TierInfoPopup({ context, onUpgrade }: TierInfoPopupProps) {

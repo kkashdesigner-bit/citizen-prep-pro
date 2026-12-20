@@ -1,19 +1,16 @@
 import type { SubscriptionTier } from '@/hooks/useSubscription';
 
-export const TIER_LABELS: Record<SubscriptionTier, string> = {
-  free: 'Gratuit',
-  standard: 'Standard — 6,99 €/mois',
-  premium: 'Premium — 10,99 €/mois',
+/** One tier label map for every screen (header, sidebar, settings, popups). */
+export const TIER_LABEL_KEY: Record<SubscriptionTier, string> = {
+  free: 'tier.name.free',
+  standard: 'tier.name.standard',
+  premium: 'tier.name.premium',
+  lifetime: 'tier.name.lifetime',
 };
 
-export const TIER_BADGE_VARIANT: Record<SubscriptionTier, 'secondary' | 'default' | 'destructive' | 'outline'> = {
-  free: 'secondary',
-  standard: 'default',
-  premium: 'default',
-};
+export function tierLabel(t: (key: string) => string, tier: SubscriptionTier | string | null | undefined): string {
+  return t(TIER_LABEL_KEY[(tier as SubscriptionTier)] ?? TIER_LABEL_KEY.free);
+}
 
-export const TIER_BADGE_CLASS: Record<SubscriptionTier, string> = {
-  free: 'text-[#1764ac] bg-[#1764ac]/10 border-[#1764ac]/20',
-  standard: '',
-  premium: 'border-amber-500/30 bg-amber-500/20 text-amber-400 hover:bg-amber-500/30',
-};
+/** Order used to compare tiers (e.g. "already has this or better"). */
+export const TIER_RANK: Record<SubscriptionTier, number> = { free: 0, standard: 1, premium: 2, lifetime: 3 };

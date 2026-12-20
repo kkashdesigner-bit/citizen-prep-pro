@@ -23,27 +23,14 @@ import {
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import ReferralSection from '@/components/ReferralSection';
+import PlanCard from '@/components/settings/PlanCard';
 import { generateReferralCode } from '@/utils/referral';
-
-/* ─────────────── tier display config ─────────────── */
-const TIER_CONFIG = {
-    free: { label: 'Gratuit', color: 'slate', icon: null, price: 'Gratuit' },
-    standard: { label: 'Standard', color: 'red', icon: Sparkles, price: '6,99€/mois' },
-    premium: { label: 'Premium', color: 'amber', icon: Crown, price: '10,99€/mois' },
-} as const;
-
-const TIER_FEATURES: Record<string, string[]> = {
-    // i18n keys for the free tier (rendered through t(); non-key strings fall back to themselves)
-    free: ['pricing.feat.classes10', 'pricing.feat.exam1', 'gate.free.sequential'],
-    standard: ['Parcours complet 1→100', 'Examens blancs illimités', 'Mode entraînement'],
-    premium: ['Tout dans Standard', 'Accès libre entre classes', 'Traduction instantanée', 'Catégories ciblées'],
-};
 
 export default function SettingsPage() {
     const navigate = useNavigate();
     const { user, displayName, avatarUrl } = useAuth();
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
-    const { tier, isPremium, isStandardOrAbove, loading: subLoading } = useSubscription();
+    const { tier, isPremium, isLifetime, isStandardOrAbove, loading: subLoading } = useSubscription();
     const { t } = useLanguage();
 
     /* ── Profile state ── */
@@ -88,7 +75,8 @@ export default function SettingsPage() {
 
     /* ── Fetch subscription cancel status on mount ── */
     useEffect(() => {
-        if (!isStandardOrAbove) return;
+        // Lifetime is a one-time purchase: no subscription to look up.
+        if (!isStandardOrAbove || isLifetime) return;
         supabase.functions.invoke('stripe-portal', { body: { action: 'status' } })
             .then(({ data }) => {
                 if (data?.cancel_at_period_end) {
@@ -99,7 +87,7 @@ export default function SettingsPage() {
                 }
             })
             .catch(() => {});
-    }, [isStandardOrAbove]);
+    }, [isStandardOrAbove, isLifetime]);
 
     /* ═══════ Handlers ═══════ */
 
@@ -175,22 +163,24 @@ export default function SettingsPage() {
             });
             if (error) {
                 console.error('[Billing Portal] Error:', error);
-                toast.error('Erreur du service de paiement');
+                toast.error(t('settings.billing.error'));
             } else if (data?.url) {
                 window.location.href = data.url;
             } else {
                 console.error('[Billing Portal] Response:', data);
-                toast.error(data?.error || 'Impossible d\'ouvrir le portail de facturation');
+                toast.error(t('settings.billing.portalError'));
             }
         } catch (err) {
             console.error('[Billing Portal] Network error:', err);
-            toast.error('Erreur de connexion au service de paiement');
+            toast.error(t('settings.billing.networkError'));
         } finally {
             setBillingLoading(false);
         }
     };
 
     const handleCancelSubscription = async () => {
+        // Lifetime is a one-time purchase: there is nothing to cancel.
+        if (isLifetime || !isStandardOrAbove) return;
         setCancelling(true);
         try {
             const { data, error } = await supabase.functions.invoke('stripe-portal', {
@@ -198,18 +188,18 @@ export default function SettingsPage() {
             });
             if (error) {
                 console.error('[Cancel Sub] Error:', error);
-                toast.error('Erreur lors de l\'annulation');
+                toast.error(t('settings.cancel.error'));
             } else if (data?.success) {
-                toast.success('Votre abonnement sera annulé à la fin de la période de facturation');
+                toast.success(t('settings.cancel.success'));
                 setShowCancelDialog(false);
                 setCancelPending(true);
             } else {
                 console.error('[Cancel Sub] Response:', data);
-                toast.error(data?.error || 'Erreur lors de l\'annulation');
+                toast.error(t('settings.cancel.error'));
             }
         } catch (err) {
             console.error('[Cancel Sub] Network error:', err);
-            toast.error('Erreur de connexion');
+            toast.error(t('settings.billing.networkError'));
         } finally {
             setCancelling(false);
         }
@@ -222,8 +212,6 @@ export default function SettingsPage() {
     }
 
     const userInitial = (profile?.first_name || displayName || user?.email || 'U').charAt(0).toUpperCase();
-    const tierConf = TIER_CONFIG[tier] || TIER_CONFIG.free;
-    const TierIcon = tierConf.icon;
 
     return (
         <div className="flex min-h-screen bg-[var(--dash-bg)] transition-colors duration-300 overflow-x-hidden">
@@ -409,89 +397,17 @@ export default function SettingsPage() {
                             <TabsContent value="billing" className="mt-6 space-y-6">
                                 {/* Current Plan Card */}
                                 <div className="bg-[var(--dash-card)] rounded-2xl border border-[var(--dash-card-border)] p-5 md:p-6 shadow-[0_2px_10px_rgba(0,0,0,0.03)]">
-                                    <h2 className="text-lg font-bold text-[var(--dash-text)] mb-5">Votre abonnement</h2>
+                                    <h2 className="text-lg font-bold text-[var(--dash-text)] mb-5">{t('settings.plan.title')}</h2>
 
-                                    {/* Plan display */}
-                                    <div className={`rounded-xl border-2 p-5 transition-colors ${tier === 'premium' ? 'border-amber-300 bg-amber-50/50' :
-                                        tier === 'standard' ? 'border-blue-300 bg-blue-50/50' :
-                                            'border-[#1764ac]/30 bg-[#1764ac]/5'
-                                        }`}>
-                                        <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-3">
-                                                {TierIcon && <TierIcon className={`h-6 w-6 ${tier === 'premium' ? 'text-amber-600' : 'text-blue-600'}`} />}
-                                                <div>
-                                                    <span className="text-lg font-bold text-[var(--dash-text)]">Forfait {tierConf.label}</span>
-                                                    <p className="text-sm text-[var(--dash-text-muted)]">{tierConf.price}</p>
-                                                </div>
-                                            </div>
-                                            <span className={`text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-full ${
-                                                cancelPending
-                                                    ? 'bg-orange-100 text-orange-700'
-                                                    : tier === 'premium' ? 'bg-amber-100 text-amber-700'
-                                                    : tier === 'standard' ? 'bg-blue-100 text-blue-700'
-                                                    : 'bg-[#1764ac]/10 text-[#1764ac]'
-                                                }`}>{cancelPending ? 'Annulation prévue' : 'Actif'}</span>
-                                        </div>
-
-                                        {/* Cancellation pending banner */}
-                                        {cancelPending && (
-                                            <div className="mt-4 flex items-start gap-3 rounded-xl border border-orange-200 bg-orange-50 p-4">
-                                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-100">
-                                                    <Clock className="h-4 w-4 text-orange-600" />
-                                                </div>
-                                                <div>
-                                                    <p className="text-sm font-bold text-orange-800">Annulation programmée</p>
-                                                    <p className="text-xs text-orange-600 mt-0.5">
-                                                        Votre abonnement reste actif jusqu'au {periodEnd || 'la fin de votre période de facturation'}. Après cette date, vous passerez au forfait Gratuit.
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Features */}
-                                        <ul className="mt-4 space-y-2">
-                                            {(TIER_FEATURES[tier] || TIER_FEATURES.free).map((f, i) => (
-                                                <li key={i} className="flex items-center gap-2 text-sm text-[var(--dash-text)]">
-                                                    <Check className="h-4 w-4 text-green-500 shrink-0" /> {t(f)}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-
-                                    {/* Action Buttons */}
-                                    <div className="mt-6 flex flex-col sm:flex-row gap-3">
-                                        {!isStandardOrAbove ? (
-                                            /* Free user → upgrade */
-                                            <Button onClick={() => setShowSubGate(true)}
-                                                className="flex-1 bg-gradient-to-r from-[#0055A4] to-[#1B6ED6] hover:from-[#1B6ED6] hover:to-[#0055A4] text-white font-bold rounded-xl h-11 shadow-[0_4px_14px_rgba(0,85,164,0.25)] transition-all gap-2"
-                                            >
-                                                <Crown className="h-4 w-4" /> Passer au Premium <ChevronRight className="h-4 w-4" />
-                                            </Button>
-                                        ) : cancelPending ? (
-                                            /* Cancellation pending → manage billing only */
-                                            <Button onClick={handleManageBilling} disabled={billingLoading}
-                                                className="flex-1 bg-[#0055A4] hover:bg-[#1B6ED6] text-white font-bold rounded-xl h-11 shadow-[0_4px_14px_rgba(0,85,164,0.25)] transition-all gap-2"
-                                            >
-                                                {billingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                                                Gérer la facturation
-                                            </Button>
-                                        ) : (
-                                            /* Paying user → manage + cancel */
-                                            <>
-                                                <Button onClick={handleManageBilling} disabled={billingLoading}
-                                                    className="flex-1 bg-[#0055A4] hover:bg-[#1B6ED6] text-white font-bold rounded-xl h-11 shadow-[0_4px_14px_rgba(0,85,164,0.25)] transition-all gap-2"
-                                                >
-                                                    {billingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                                                    Gérer la facturation
-                                                </Button>
-                                                <Button onClick={() => setShowCancelDialog(true)} variant="outline"
-                                                    className="flex-1 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold rounded-xl h-11 transition-all gap-2"
-                                                >
-                                                    <XCircle className="h-4 w-4" /> Annuler l'abonnement
-                                                </Button>
-                                            </>
-                                        )}
-                                    </div>
+                                    <PlanCard
+                                        tier={tier}
+                                        cancelPending={cancelPending}
+                                        periodEnd={periodEnd}
+                                        billingLoading={billingLoading}
+                                        onManage={handleManageBilling}
+                                        onCancel={() => setShowCancelDialog(true)}
+                                        onUpgrade={() => setShowSubGate(true)}
+                                    />
                                 </div>
                             </TabsContent>
                         </Tabs>
@@ -514,30 +430,30 @@ export default function SettingsPage() {
                 <AlertDialogContent className="bg-[var(--dash-card)] border-[var(--dash-card-border)] rounded-2xl max-w-md">
                     <AlertDialogHeader>
                         <AlertDialogTitle className="text-[var(--dash-text)] text-lg">
-                            Annuler votre abonnement ?
+                            {t('settings.cancel.title')}
                         </AlertDialogTitle>
                         <AlertDialogDescription className="text-[var(--dash-text-muted)] text-sm space-y-2">
-                            <p>En annulant, vous perdrez l'accès à :</p>
+                            <p>{t('settings.cancel.lose')}</p>
                             <ul className="list-disc pl-5 space-y-1">
-                                <li>Le parcours complet 1→100</li>
-                                <li>Les examens blancs illimités</li>
-                                {isPremium && <li>La traduction instantanée</li>}
-                                {isPremium && <li>Les catégories ciblées</li>}
+                                <li>{t('settings.feat.fullPath')}</li>
+                                <li>{t('pricing.feat.unlimited')}</li>
+                                {isPremium && <li>{t('pricing.feat.translation')}</li>}
+                                {isPremium && <li>{t('pricing.feat.catTraining')}</li>}
                             </ul>
                             <p className="font-medium pt-2">
-                                Votre accès sera maintenu jusqu'à la fin de votre période de facturation actuelle.
+                                {t('settings.cancel.keepUntil')}
                             </p>
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="gap-2">
                         <AlertDialogCancel className="border-[var(--dash-card-border)] text-[var(--dash-text)] rounded-xl font-bold">
-                            Garder mon abonnement
+                            {t('settings.cancel.keep')}
                         </AlertDialogCancel>
                         <AlertDialogAction onClick={handleCancelSubscription} disabled={cancelling}
                             className="bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold gap-2"
                         >
                             {cancelling && <Loader2 className="h-4 w-4 animate-spin" />}
-                            Confirmer l'annulation
+                            {t('settings.cancel.confirm')}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
