@@ -7,6 +7,7 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'jourj.clearDate': "Effacer la date",
     'pricing.err.has_subscription_monthly': "Vous avez déjà un abonnement mensuel. Il est géré dans Paramètres → Abonnement.",
     'pricing.monthly.title': "Mensuel",
     'pricing.monthly.line': "S'arrête après votre examen · 3 jours d'essai",
@@ -859,6 +860,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'jourj.clearDate': "Clear date",
     'pricing.err.has_subscription_monthly': "You already have a monthly subscription. It is managed in Settings → Subscription.",
     'pricing.monthly.title': "Monthly",
     'pricing.monthly.line': "Stops after your exam · 3-day trial",
@@ -1705,6 +1707,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'jourj.clearDate': "مسح التاريخ",
     'pricing.err.has_subscription_monthly': "لديك اشتراك شهري بالفعل. تتم إدارته من الإعدادات ← الاشتراك.",
     'pricing.monthly.title': "شهري",
     'pricing.monthly.line': "يتوقف بعد امتحانك · تجربة لمدة 3 أيام",
@@ -2551,6 +2554,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'jourj.clearDate': "Borrar la fecha",
     'pricing.err.has_subscription_monthly': "Ya tienes una suscripción mensual. Se gestiona en Ajustes → Suscripción.",
     'pricing.monthly.title': "Mensual",
     'pricing.monthly.line': "Se detiene después de tu examen · 3 días de prueba",
@@ -3397,6 +3401,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'jourj.clearDate': "Apagar a data",
     'pricing.err.has_subscription_monthly': "Já tem uma subscrição mensal. É gerida em Definições → Subscrição.",
     'pricing.monthly.title': "Mensal",
     'pricing.monthly.line': "Termina após o seu exame · 3 dias de teste",
@@ -4243,6 +4248,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'jourj.clearDate': "清除日期",
     'pricing.err.has_subscription_monthly': "您已有月度订阅，可在 设置 → 订阅 中管理。",
     'pricing.monthly.title': "按月",
     'pricing.monthly.line': "考试后自动停止 · 3 天试用",
@@ -5089,6 +5095,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'jourj.clearDate': "Tarihi sil",
     'pricing.err.has_subscription_monthly': "Zaten aylık bir aboneliğiniz var. Ayarlar → Abonelik bölümünden yönetilir.",
     'pricing.monthly.title': "Aylık",
     'pricing.monthly.line': "Sınavınızdan sonra durur · 3 gün deneme",

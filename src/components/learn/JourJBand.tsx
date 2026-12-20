@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import AccessChip from '@/components/AccessChip';
@@ -11,7 +11,8 @@ interface JourJBandProps {
   examDate: string | null;
   /** 0–100 readiness estimate, or null when there is no mock-exam data yet */
   readiness: number | null;
-  onSaveDate: (isoDate: string) => Promise<void> | void;
+  /** Save the picked date, or clear it with null. */
+  onSaveDate: (isoDate: string | null) => Promise<void> | void;
 }
 
 const R = 34;
@@ -62,6 +63,28 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
       setSaving(false);
     }
   };
+
+  const handleClear = async () => {
+    setSaving(true);
+    try {
+      await onSaveDate(null);
+      setDateInput('');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clearButton = examDate ? (
+    <button
+      type="button"
+      onClick={handleClear}
+      disabled={saving}
+      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-white/80 underline-offset-2 hover:text-white hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50"
+    >
+      <X className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      {t('jourj.clearDate')}
+    </button>
+  ) : null;
 
   const pct = Math.min(readiness ?? 0, 100);
 
@@ -122,7 +145,10 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
               <p className="text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl">
                 {days === 0 ? t('jourj.today') : `J−${days}`}
               </p>
-              <p className="truncate text-xs text-white/80 sm:text-sm">{dateLabel}</p>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                <p className="truncate text-xs text-white/80 sm:text-sm">{dateLabel}</p>
+                {clearButton}
+              </div>
               <p className="mt-0.5 text-[11px] text-white/70 sm:text-xs">
                 {readiness == null
                   ? t('jourj.noData')
@@ -150,6 +176,7 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
               >
                 {t('jourj.save')}
               </Button>
+              {clearButton}
             </div>
           )}
           {/* How long the paid access lasts, and whether it covers the exam */}

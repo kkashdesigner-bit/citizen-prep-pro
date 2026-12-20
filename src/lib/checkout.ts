@@ -11,9 +11,6 @@ import { callEdge } from '@/lib/edge';
 import { track } from '@/lib/analytics';
 import type { Level } from '@/lib/pricing';
 
-// Billing sync for exam-date changes lives with the exam-date save helper.
-export { syncExamDate } from '@/lib/examDate';
-
 /**
  * Offers that can be sent to Stripe. The former 'pass_exam' is no longer sold:
  * an old stored marker or pending intent naming it reads as an unknown offer.

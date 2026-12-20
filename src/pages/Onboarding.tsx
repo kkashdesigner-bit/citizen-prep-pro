@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { useAuth } from '@/hooks/useAuth';
 import { useResumeCheckout } from '@/hooks/useResumeCheckout';
 import { useUserProfile, GoalType, LevelType, TimelineType, GOAL_TO_LEVEL } from '@/hooks/useUserProfile';
-import { syncExamDate } from '@/lib/examDate';
+import { syncExamDate } from '@/lib/syncExamDate';
 import { supabase } from '@/integrations/supabase/client';
 import {
   Check, ArrowRight, Target, Clock, Zap, ChevronLeft,

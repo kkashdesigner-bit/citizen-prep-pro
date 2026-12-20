@@ -22,6 +22,7 @@ import {
     ExternalLink, XCircle, Check, ChevronRight, Clock
 } from 'lucide-react';
 import PlanCard from '@/components/settings/PlanCard';
+import CancelShortcut, { useCancelFromUrl } from '@/components/settings/CancelShortcut';
 import { settingsTab } from '@/lib/settingsTabs';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import PricingGrid from '@/components/pricing/PricingGrid';
@@ -80,7 +81,7 @@ export default function SettingsPage() {
     const [trialEnd, setTrialEnd] = useState<string | null>(null);
     const [noCustomer, setNoCustomer] = useState(false);
     /* ── Monthly vs pass (one shared rule) + stripe-portal billing details for a subscriber ── */
-    const { kind, billing } = useAccessKind({ billing: true });
+    const { kind, billing, billingLoading: billingLoadingStatus } = useAccessKind({ billing: true });
 
     // The cancel flag comes from billing only (a cancel in this session updates
     // it locally and must survive a language change); dates re-format per language.
@@ -92,6 +93,16 @@ export default function SettingsPage() {
         setPeriodEnd(formatPeriodEnd(billing.current_period_end, language));
         setTrialEnd(billing.status === 'trialing' ? formatPeriodEnd(billing.trial_end, language) : null);
     }, [billing, language]);
+
+    // Mobile shortcut (Profil → Résilier → confirm): ?cancel=1 opens the
+    // confirmation directly for a monthly subscriber, then leaves the URL.
+    useCancelFromUrl({
+        kind,
+        // Read billing too: the cancelPending state only catches up one effect later.
+        cancelPending: cancelPending || !!billing?.cancel_at_period_end,
+        ready: !subLoading && !billingLoadingStatus,
+        onOpen: () => setShowCancelDialog(true),
+    });
 
     /* ═══════ Handlers ═══════ */
 
@@ -311,6 +322,9 @@ export default function SettingsPage() {
                                         Enregistrer
                                     </Button>
                                 </div>
+
+                                {/* Monthly subscribers: cancel in 3 taps from the bottom bar's "Profil" */}
+                                <CancelShortcut kind={kind} cancelPending={cancelPending} />
                             </TabsContent>
 
                             {/* ═══════════════ SECURITY TAB ═══════════════ */}
