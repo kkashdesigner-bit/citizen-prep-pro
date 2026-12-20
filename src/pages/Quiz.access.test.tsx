@@ -210,4 +210,14 @@ describe('Quiz daily exam limit from the server', () => {
     await waitFor(() => expect(lastQuizCall().enabled).toBe(true));
     expect(screen.queryByTestId('gate')).toBeNull();
   });
+
+  it('a retake runs a new scored exam: it registers with start_exam and the limit applies', async () => {
+    sessionStorage.setItem('retakeQuestionIds', JSON.stringify([1]));
+    useQuizMock.mockReturnValue({ questions: [{ id: 1, question_text: 'Q', option_a: 'a', option_b: 'b', option_c: 'c', option_d: 'd', correct_answer: 'A', category: 'Rights and duties' }], loading: false, saveAnswer: vi.fn() });
+    rpcReplies.can_start_exam = { data: true, error: null };
+    rpcReplies.start_exam = { data: null, error: { code: 'P0001', message: 'daily_exam_limit' } };
+    renderAt('/quiz?mode=exam&retake=1');
+    expect(await screen.findByTestId('gate')).toHaveTextContent('exam_limit');
+    expect(rpcCalls).toContain('start_exam');
+  });
 });

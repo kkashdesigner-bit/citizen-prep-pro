@@ -16,17 +16,9 @@ export interface ClassDetailData {
 
 const CLASS_COLUMNS = 'id, path_id, class_number, title, description, estimated_minutes, created_at';
 
-/** Lesson text from get_class_content: a string, an object or a one-row array. */
+/** get_class_content returns the lesson text, or NULL when access is refused. */
 function contentFrom(data: unknown): string | null {
-    if (data == null) return null;
-    if (typeof data === 'string') return data;
-    const row = Array.isArray(data) ? data[0] : data;
-    if (row && typeof row === 'object') {
-        const r = row as Record<string, unknown>;
-        const v = r.content ?? r.content_markdown ?? r.get_class_content;
-        return typeof v === 'string' ? v : null;
-    }
-    return null;
+    return typeof data === 'string' ? data : null;
 }
 
 const QUESTIONS_PER_CLASS = 5;

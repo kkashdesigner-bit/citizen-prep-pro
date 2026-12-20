@@ -53,11 +53,4 @@ describe('useClassDetail', () => {
     expect(result.current.data?.content_markdown).toBe('# Ancien');
     expect(result.current.data?.locked).toBe(false);
   });
-
-  it('accepts a row or object result shape', async () => {
-    rpcReply = { data: [{ content: '# Row' }], error: null };
-    const { result } = renderHook(() => useClassDetail(C));
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.data?.content_markdown).toBe('# Row');
-  });
 });

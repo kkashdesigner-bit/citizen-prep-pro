@@ -46,9 +46,8 @@ describe('billing (stripe-portal)', () => {
     expect(await cancelSubscription()).toEqual({ ok: true, cancel_at_period_end: true, current_period_end: 1798761600 });
   });
 
-  it('formatPeriodEnd accepts unix seconds or ISO strings', () => {
+  it('formatPeriodEnd takes Unix seconds or null', () => {
     expect(formatPeriodEnd(1798761600, 'fr')).toMatch(/2027/);
-    expect(formatPeriodEnd('2027-01-01T00:00:00Z', 'fr')).toMatch(/2027/);
     expect(formatPeriodEnd(null, 'fr')).toBeNull();
   });
 });

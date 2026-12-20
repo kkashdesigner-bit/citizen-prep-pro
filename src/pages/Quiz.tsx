@@ -177,13 +177,14 @@ export default function Quiz() {
   });
 
   // Register a mock exam with the server once its questions are loaded.
+  // A retake in exam mode is a new scored exam, so it registers too.
   const examStartedRef = useRef(false);
   useEffect(() => {
-    if (examStartedRef.current || !user || rawMode !== 'exam' || isRetake) return;
+    if (examStartedRef.current || !user || rawMode !== 'exam') return;
     if (access?.status !== 'allowed' || loading || questions.length === 0) return;
     examStartedRef.current = true;
     startExam('exam').then((r) => { if (r === 'limit') setServerExamLimit(true); });
-  }, [user, rawMode, isRetake, access?.status, loading, questions.length]);
+  }, [user, rawMode, access?.status, loading, questions.length]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
