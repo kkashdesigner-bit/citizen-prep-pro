@@ -12,6 +12,14 @@ export const PRICE_CENTS = {
   lifetime: 6999, // complet only
 } as const;
 
+/**
+ * The offers sold to new buyers, all at level 'complet' (monthly 1199, pass_3m 2999,
+ * extension 999, lifetime 6999). pass_exam, upgrade_pass and every essentiel price
+ * are no longer sold; PRICE_CENTS and the rest stay for legacy holders and old rows.
+ */
+export const SOLD_OFFERS: ReadonlyArray<'monthly' | 'pass_3m' | 'extension' | 'lifetime'> =
+  Object.freeze(['monthly', 'pass_3m', 'extension', 'lifetime'] as const);
+
 const ENV_OFFER: Record<Exclude<Offer, 'lifetime'>, string> = {
   monthly: 'MONTHLY',
   pass_3m: 'PASS3',

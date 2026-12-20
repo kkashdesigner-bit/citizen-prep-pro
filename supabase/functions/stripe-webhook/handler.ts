@@ -41,15 +41,16 @@ import {
   isLifetimeOwner,
   liveGrants,
   type NewGrant,
+  laterOf,
+  paidPeriodEnd,
+  passStackEnd,
   paymentRef,
   type PriceMap,
   refundPlan,
-  sameLevelLatestEnd,
   type SubscriptionDetail,
   subscriptionLines,
   upgradeRows,
 } from './grants.ts';
-import type { Level } from '../_shared/pricing.ts';
 
 export interface ProfileRow {
   id: string;
@@ -426,6 +427,8 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
     return;
   }
 
+  // Checkout no longer sells upgrade_pass (400 offer_not_sold); this branch stays for
+  // sessions created before that and still in flight.
   if (offer === 'upgrade_pass') {
     const ref = paymentRef(session);
     const amount = session.amount_total ?? 0;
@@ -442,19 +445,37 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
     return;
   }
 
+  // Pass / extension start, from the ledger: see passStackEnd (same-level chain, the
+  // running monthly's period, starts_now, extension after the live pass end).
   const level = meta.level;
-  const latest = level === 'essentiel' || level === 'complet'
-    ? sameLevelLatestEnd(await deps.db.listGrants(profile.id), level as Level, now)
+  let latest = level === 'essentiel' || level === 'complet'
+    ? passStackEnd(await deps.db.listGrants(profile.id), meta, now)
     : null;
+
+  // Subscriptions the pass replaces (read before the grant is written; changed after).
+  const cancelMonthly = offer !== 'lifetime' && meta.cancel_monthly_at_period_end === '1' && !!customerId;
+  const subs = cancelMonthly ? await deps.stripe.listSubscriptions(customerId!) : [];
+  const running = subs.filter((s) => RUNNING_STATUSES.has(s.status));
+  // A pass without starts_now also waits for the paid period Stripe reports for the
+  // running subscriptions it is about to flag (the later of that and the ledger end).
+  // In-flight sessions created before starts_now existed (a legacy essentiel holder's
+  // complet pass) take this path too: they start at the period end, contiguous, no loss.
+  if ((offer === 'pass_3m' || offer === 'pass_exam') && meta.starts_now !== '1') {
+    latest = laterOf(latest, paidPeriodEnd(running, now));
+  }
+
   const g = grantFromCheckoutPayment(session, latest, now);
   if (!g) throw new Alert('invalid_checkout_metadata', { session: session.id, metadata: meta });
   await writeGrant(profile.id, g, ctx);
 
   if (g.source === 'lifetime') {
     await cancelOpenSubscriptionsNow(customerId, ctx);
-  } else if (meta.cancel_monthly_at_period_end === '1' && customerId) {
-    for (const s of await deps.stripe.listSubscriptions(customerId)) {
-      if (RUNNING_STATUSES.has(s.status)) await cancelAtPeriodEnd(s, ctx);
+  } else if (cancelMonthly) {
+    for (const s of running) await cancelAtPeriodEnd(s, ctx);
+    // Open but not running (unpaid, paused, incomplete): no access and no paid period
+    // to wait for, but they could resume and bill while the pass runs → cancel now.
+    for (const s of subs) {
+      if (OPEN_STATUSES.has(s.status) && !RUNNING_STATUSES.has(s.status)) await deps.stripe.cancelSubscriptionNow(s.id);
     }
   }
 }

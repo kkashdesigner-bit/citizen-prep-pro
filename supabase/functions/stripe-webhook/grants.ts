@@ -94,6 +94,9 @@ export type PriceMap = Record<string, { level: Level; source: 'monthly' | 'legac
  *   STRIPE_YEARLY_PRODUCT_ID if one ever appears) → essentiel legacy;
  * - old PREMIUM product (+ STRIPE_PREMIUM_PRICE_ID) → complet legacy.
  * Unset env vars are simply absent from the map.
+ * STRIPE_ESSENTIEL_MONTHLY_PRICE_ID is no longer sold by checkout; it is still read here
+ * only to recognise legacy or in-flight invoices on that price. Leaving it unset is
+ * harmless: no such subscription exists, so no invoice can carry it.
  */
 export function priceMapFromEnv(
   get: (name: string) => string | undefined,
@@ -281,6 +284,86 @@ export function sameLevelLatestEnd(grants: ExistingGrant[], level: Level, now: D
     // (written by invoice.paid / legacy_sync): never stack a pass after it.
     if (isLegacyBackfill(g)) continue;
     if (!best || g.ends_at.getTime() > best.getTime()) best = g.ends_at;
+  }
+  return best;
+}
+
+/**
+ * Latest ends_at among the user's subscription grants (monthly / legacy, ANY level)
+ * running at `now`: the end of the subscription's current paid period. Open-ended
+ * rows and the legacy-sub backfill are ignored.
+ */
+export function runningSubscriptionEnd(grants: ExistingGrant[], now: Date): Date | null {
+  let best: Date | null = null;
+  for (const g of activeGrants(grants, now)) {
+    if ((g.source !== 'monthly' && g.source !== 'legacy') || g.ends_at === null || isLegacyBackfill(g)) continue;
+    if (!best || g.ends_at.getTime() > best.getTime()) best = g.ends_at;
+  }
+  return best;
+}
+
+/** Latest ends_at among the live (not revoked, ending after now) pass_3m / pass_exam / extension grants, any level. */
+export function livePassEnd(grants: ExistingGrant[], now: Date): Date | null {
+  let best: Date | null = null;
+  for (const g of liveGrants(grants, now)) {
+    if (!PASS_OFFERS.has(g.source) || g.ends_at === null) continue;
+    if (!best || g.ends_at.getTime() > best.getTime()) best = g.ends_at;
+  }
+  return best;
+}
+
+/** The later of two optional dates (null = none). */
+export function laterOf(a: Date | null, b: Date | null): Date | null {
+  if (!a) return b;
+  if (!b) return a;
+  return b.getTime() > a.getTime() ? b : a;
+}
+
+/**
+ * The date a new pass / extension from a payment checkout must stack after (null =
+ * starts now), from the ledger, for grantFromCheckoutPayment. Null for a missing level
+ * or a non-pass offer. handler.ts may push it later with the Stripe paid period
+ * (paidPeriodEnd) for a pass without starts_now.
+ * - Always after the user's same-level time (sameLevelLatestEnd).
+ * - pass_3m / pass_exam without starts_now: also after the running monthly's paid
+ *   period, whatever its level (the later of the two).
+ * - starts_now '1' (checkout sets it when the running monthly is a LOWER level):
+ *   the running monthly is not waited for. Same-level time already bought is still
+ *   stacked after, so a starts_now pass never overlaps paid complet time.
+ *   Known race: if the legacy essentiel renewal is charged between checkout and this
+ *   webhook, the pass still starts now and the user keeps the renewed essentiel period
+ *   under it (complet wins); that renewal is the last one, since the monthly is cut at
+ *   its period end.
+ * - A pass bought over an active essentiel PASS with no subscription starts at once
+ *   (complet does not wait for essentiel pass time). essentiel v2 passes were never
+ *   sold, so there are no real holders of one.
+ * - extension: adds time. It stacks after the later of the latest live pass end of ANY
+ *   level (a legacy essentiel pass included) and the same-level chain; starts_now is
+ *   ignored for it (checkout never sets it on an extension).
+ */
+export function passStackEnd(grants: ExistingGrant[], meta: Record<string, string>, now: Date): Date | null {
+  const level = meta.level, offer = meta.offer;
+  if (!isLevel(level) || !offer || !PASS_OFFERS.has(offer)) return null;
+  const same = sameLevelLatestEnd(grants, level, now);
+  if (offer === 'extension') return laterOf(same, livePassEnd(grants, now));
+  if (meta.starts_now === '1') return same;
+  return laterOf(same, runningSubscriptionEnd(grants, now));
+}
+
+/**
+ * End of the paid period of the given (running) Stripe subscriptions: for each, its
+ * current_period_end, or its cancel_at when that comes first; the latest one after
+ * now, else null. Covers what the ledger cannot see yet: a legacy subscriber whose
+ * only grant is the legacy-sub backfill, or a period that rolled before the renewal's
+ * invoice.paid was processed.
+ */
+export function paidPeriodEnd(subs: SubscriptionDetail[], now: Date): Date | null {
+  let best: Date | null = null;
+  for (const s of subs) {
+    let end = s.current_period_end;
+    if (typeof s.cancel_at === 'number' && (end === null || s.cancel_at < end)) end = s.cancel_at;
+    if (typeof end !== 'number' || end * 1000 <= now.getTime()) continue;
+    best = laterOf(best, new Date(end * 1000));
   }
   return best;
 }

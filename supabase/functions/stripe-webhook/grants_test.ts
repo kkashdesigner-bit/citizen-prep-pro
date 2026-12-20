@@ -6,9 +6,12 @@ import {
   type InvoiceLite,
   invoiceSubscriptionLine,
   invoiceSubscriptionId,
+  passStackEnd,
   type PriceMap,
+  paidPeriodEnd,
   priceMapFromEnv,
   refundPlan,
+  runningSubscriptionEnd,
   sameLevelLatestEnd,
   upgradeRows,
 } from './grants.ts';
@@ -248,4 +251,117 @@ Deno.test('refundPlan: refund of an original pass covers its upgrade copies; inv
   eq(refundPlan(grants, 'pi_ess', null).revoke, ['ess', 'cp']);
   eq(refundPlan(grants, 'pi_x', 'in_1').revoke, ['m']);
   eq(refundPlan(grants, 'pi_none', null).matched, []);
+});
+
+// ── pass start: starts_now and the running monthly ──────────────
+// A legacy essentiel monthly written by invoice.paid (not the legacy-sub backfill).
+const legacyEss = (extra: Partial<ExistingGrant> = {}) =>
+  row('L', { source: 'legacy', stripe_ref: 'in_L', starts_at: D('2026-12-05T00:00:00Z'), ends_at: D('2027-01-05T00:00:00Z'), ...extra });
+/** What the webhook does for a pass payment: anchor from the ledger, then the grant. */
+const passGrant = (meta: Record<string, string>, grants: ExistingGrant[]) =>
+  grantFromCheckoutPayment(session(meta), passStackEnd(grants, meta, NOW), NOW)!;
+
+Deno.test('pass with starts_now while a legacy essentiel monthly runs → complet grant starting at the payment time', () => {
+  const g = passGrant({ level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1', starts_now: '1' }, [legacyEss()]);
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at)], ['complet', 'pass_3m', iso(NOW), '2027-03-20T10:00:00.000Z']);
+});
+
+Deno.test('the same pass without starts_now starts at the running monthly\'s period end (any level)', () => {
+  const g = passGrant({ level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' }, [legacyEss()]);
+  eq([g.level, iso(g.starts_at), iso(g.ends_at)], ['complet', '2027-01-05T00:00:00.000Z', '2027-04-05T00:00:00.000Z']);
+  // a v2 essentiel monthly row too
+  const m = passGrant({ level: 'complet', offer: 'pass_3m' }, [legacyEss({ source: 'monthly' })]);
+  is(iso(m.starts_at), '2027-01-05T00:00:00.000Z');
+});
+
+Deno.test('complet monthly + pass without starts_now → starts at the monthly\'s end (same-level rule)', () => {
+  const g = passGrant({ level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' },
+    [row('M', { level: 'complet', source: 'monthly', stripe_ref: 'in_M', starts_at: D('2026-12-10T00:00:00Z'), ends_at: D('2027-01-10T00:00:00Z') })]);
+  eq([iso(g.starts_at), iso(g.ends_at)], ['2027-01-10T00:00:00.000Z', '2027-04-10T00:00:00.000Z']);
+});
+
+Deno.test('pass start = the later of the same-level end and the running monthly end', () => {
+  const later = row('P', { level: 'complet', source: 'pass_3m', starts_at: D('2026-12-01T00:00:00Z'), ends_at: D('2027-02-01T00:00:00Z') });
+  const meta = { level: 'complet', offer: 'pass_3m' };
+  is(iso(passStackEnd([legacyEss(), later], meta, NOW)), '2027-02-01T00:00:00.000Z', 'complet pass ends later');
+  const earlier = { ...later, ends_at: D('2026-12-28T00:00:00Z') };
+  is(iso(passStackEnd([legacyEss(), earlier], meta, NOW)), '2027-01-05T00:00:00.000Z', 'monthly ends later');
+});
+
+Deno.test('starts_now ignores the running monthly but never overlaps complet time already bought', () => {
+  const queued = row('Q', { level: 'complet', source: 'pass_3m', starts_at: D('2027-01-05T00:00:00Z'), ends_at: D('2027-04-05T00:00:00Z') });
+  const meta = { level: 'complet', offer: 'pass_3m', starts_now: '1' };
+  is(passStackEnd([legacyEss()], meta, NOW), null);
+  is(iso(passStackEnd([legacyEss(), queued], meta, NOW)), '2027-04-05T00:00:00.000Z');
+});
+
+Deno.test('runningSubscriptionEnd: active monthly/legacy rows of any level; backfill, revoked, ended, future and passes ignored', () => {
+  is(runningSubscriptionEnd([], NOW), null);
+  const end = runningSubscriptionEnd([
+    row('bf', { source: 'legacy', stripe_ref: 'legacy-sub-u1', ends_at: D('2027-01-25T00:00:00Z') }),
+    row('rev', { source: 'monthly', ends_at: D('2027-06-01T00:00:00Z'), revoked_at: D('2026-12-10T00:00:00Z') }),
+    row('old', { source: 'monthly', starts_at: D('2026-11-01T00:00:00Z'), ends_at: D('2026-12-01T00:00:00Z') }),
+    row('fut', { source: 'monthly', starts_at: D('2027-01-20T00:00:00Z'), ends_at: D('2027-02-20T00:00:00Z') }),
+    row('pass', { source: 'pass_3m', ends_at: D('2027-05-01T00:00:00Z') }),
+    row('life', { level: 'complet', source: 'legacy', stripe_ref: 'in_life', ends_at: null }),
+    legacyEss(),
+    row('cm', { level: 'complet', source: 'monthly', stripe_ref: 'in_cm', ends_at: D('2026-12-31T00:00:00Z') }),
+  ], NOW);
+  is(iso(end), '2027-01-05T00:00:00.000Z');
+});
+
+Deno.test('the legacy-sub backfill still never delays a pass', () => {
+  const bf = row('bf', { source: 'legacy', stripe_ref: 'legacy-sub-u1', starts_at: D('2026-12-19T00:00:00Z'), ends_at: D('2027-01-23T00:00:00Z') });
+  is(passStackEnd([bf], { level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' }, NOW), null);
+  is(passStackEnd([bf], { level: 'essentiel', offer: 'pass_3m' }, NOW), null);
+});
+
+Deno.test('extension stacks after the same-level end only (a running other-level monthly does not delay it)', () => {
+  const pass = row('P', { level: 'complet', source: 'pass_3m', starts_at: D('2026-12-01T00:00:00Z'), ends_at: D('2026-12-30T00:00:00Z') });
+  const g = passGrant({ level: 'complet', offer: 'extension' }, [legacyEss(), pass]);
+  eq([g.source, iso(g.starts_at), iso(g.ends_at)], ['extension', '2026-12-30T00:00:00.000Z', '2027-01-30T00:00:00.000Z']);
+  const now = passGrant({ level: 'complet', offer: 'extension', starts_now: '1' }, [pass]);
+  is(iso(now.starts_at), '2026-12-30T00:00:00.000Z', 'starts_now does not overlap same-level time');
+});
+
+Deno.test('passStackEnd: no valid level or no pass offer → null (grantFromCheckoutPayment rejects those)', () => {
+  for (const meta of [{ offer: 'pass_3m' }, { level: 'gold', offer: 'pass_3m' }, { level: 'complet', offer: 'lifetime' },
+    { level: 'complet', offer: 'upgrade_pass' }, { level: 'complet' }]) {
+    is(passStackEnd([legacyEss({ level: 'complet' })], meta as Record<string, string>, NOW), null, JSON.stringify(meta));
+  }
+});
+
+Deno.test('an in-flight upgrade_pass session (no longer created by checkout) is still converted by upgradeRows, not granted as a pass', () => {
+  const meta = { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '500' };
+  is(grantFromCheckoutPayment(session(meta, { amount_total: 500 }), null, NOW), null);
+  const r = upgradeRows([row('ess', { starts_at: D('2026-11-20T10:00:00Z'), ends_at: D('2027-01-20T10:00:00Z') })], NOW, 'pi_1', 500);
+  eq(r.inserts.map((g) => [g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref]),
+    [['complet', 'pass_3m', iso(NOW), '2027-01-20T10:00:00.000Z', 500, 'pi_1:ess']]);
+  eq(r.updates.map((u) => [u.id, iso(u.ends_at ?? null)]), [['ess', iso(NOW)]]);
+});
+
+Deno.test('extension stacks after the latest live pass end of any level', () => {
+  const ess = row('E', { source: 'pass_3m', starts_at: D('2026-11-20T00:00:00Z'), ends_at: D('2027-02-20T00:00:00Z') });
+  const g = passGrant({ level: 'complet', offer: 'extension' }, [ess]);
+  eq([g.level, iso(g.starts_at), iso(g.ends_at)], ['complet', '2027-02-20T00:00:00.000Z', '2027-03-20T00:00:00.000Z']);
+  // revoked / ended passes and subscriptions do not count
+  const none = passStackEnd([
+    row('rev', { ends_at: D('2027-06-01T00:00:00Z'), revoked_at: D('2026-12-01T00:00:00Z') }),
+    row('old', { starts_at: D('2026-09-01T00:00:00Z'), ends_at: D('2026-12-01T00:00:00Z') }),
+    legacyEss(),
+  ], { level: 'complet', offer: 'extension' }, NOW);
+  is(none, null);
+});
+
+Deno.test('paidPeriodEnd: latest effective period end of the given subscriptions, after now', () => {
+  const s = (end: string | null, cancelAt: string | null = null) => ({
+    id: 's', status: 'active', productId: 'p', created: 1, customerId: 'c', priceId: null, cancel_at: cancelAt ? unix(cancelAt) : null,
+    cancel_at_period_end: false, current_period_start: null, current_period_end: end ? unix(end) : null, metadata: {},
+  });
+  is(paidPeriodEnd([], NOW), null);
+  is(iso(paidPeriodEnd([s('2027-01-05T00:00:00Z'), s('2027-01-20T00:00:00Z')], NOW)), '2027-01-20T00:00:00.000Z');
+  is(iso(paidPeriodEnd([s('2027-01-20T00:00:00Z', '2027-01-10T00:00:00Z')], NOW)), '2027-01-10T00:00:00.000Z', 'in-period cancel_at ends it earlier');
+  is(iso(paidPeriodEnd([s('2027-01-20T00:00:00Z', '2027-03-01T00:00:00Z')], NOW)), '2027-01-20T00:00:00.000Z', 'later cancel_at is cut to the period end');
+  is(paidPeriodEnd([s('2026-12-01T00:00:00Z')], NOW), null, 'past end');
+  is(paidPeriodEnd([s(null)], NOW), null, 'no period');
 });

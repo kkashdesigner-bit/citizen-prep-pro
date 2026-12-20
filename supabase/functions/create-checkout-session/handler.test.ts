@@ -15,13 +15,21 @@ const NOW = new Date('2026-12-20T10:00:00Z');
 const DAY = 86_400_000;
 const iso = (offsetDays: number) => new Date(NOW.getTime() + offsetDays * DAY).toISOString();
 
+// Only the four price ids a new purchase may use. The five other v2 names
+// (essentiel monthly / pass3 / passexam / extension, complet passexam) stay unset.
 const ENV: Record<string, string> = {
-  STRIPE_ESSENTIEL_MONTHLY_PRICE_ID: 'price_ess_m',
   STRIPE_COMPLET_MONTHLY_PRICE_ID: 'price_comp_m',
-  STRIPE_ESSENTIEL_PASS3_PRICE_ID: 'price_ess_p3',
   STRIPE_COMPLET_PASS3_PRICE_ID: 'price_comp_p3',
+  STRIPE_COMPLET_EXTENSION_PRICE_ID: 'price_comp_ext',
   STRIPE_LIFETIME_V2_PRICE_ID: 'price_life',
 };
+const UNSOLD_ENV = [
+  'STRIPE_ESSENTIEL_MONTHLY_PRICE_ID',
+  'STRIPE_ESSENTIEL_PASS3_PRICE_ID',
+  'STRIPE_ESSENTIEL_PASSEXAM_PRICE_ID',
+  'STRIPE_ESSENTIEL_EXTENSION_PRICE_ID',
+  'STRIPE_COMPLET_PASSEXAM_PRICE_ID',
+];
 
 interface W {
   profile: { stripe_customer_id: string | null; display_name: string | null; subscription_tier: string | null } | null;
@@ -36,12 +44,14 @@ interface W {
   created: string[];
   saved: string[];
   sessions: SessionParams[];
+  /** Every env var name the handler asked for, in order. */
+  envReads: string[];
 }
 const w0 = (p: Partial<W> = {}): W => ({
   profile: { stripe_customer_id: null, display_name: 'Ana', subscription_tier: 'free' },
   current: { level: 'free', access_until: null, source: null },
   grants: [], examDate: null, customersByUser: {}, subs: {}, env: { ...ENV },
-  stripe: [], created: [], saved: [], sessions: [], ...p,
+  stripe: [], created: [], saved: [], sessions: [], envReads: [], ...p,
 });
 const ok = <T>(v: T) => Promise.resolve(v);
 const deps = (w: W): CheckoutDeps => ({
@@ -59,7 +69,7 @@ const deps = (w: W): CheckoutDeps => ({
     return ok(id);
   },
   listSubscriptions: (c) => { w.stripe.push('subscriptions.list'); return ok(w.subs[c] ?? []); },
-  priceId: (name) => w.env[name] ?? null,
+  priceId: (name) => { w.envReads.push(name); return w.env[name] ?? null; },
   createSession: (p) => { w.stripe.push('checkout.sessions.create'); w.sessions.push(p); return ok('https://checkout.stripe.test/s'); },
 });
 const user = { id: 'u1', email: 'ana@ex.fr' };
@@ -70,6 +80,7 @@ const grant = (p: Partial<GrantRow>): GrantRow => ({
   level: 'essentiel', source: 'monthly', starts_at: iso(-10), ends_at: iso(20),
   amount_cents: 0, revoked_at: null, created_at: iso(-10), ...p,
 });
+type SessionLineExpect = SessionParams['line'];
 const codeOf = (r: { status: number; body: Record<string, unknown> }) => [r.status, r.body.code];
 
 // ---- c1 behaviours, ported to the v2 body -----------------------------------
@@ -87,13 +98,13 @@ Deno.test('first subscription: new customer with metadata, 3-day trial, /success
   is(s.cancelUrl, RET);
 });
 
-Deno.test('legacy { tier } body still works: premium → complet monthly, standard → essentiel monthly', async () => {
+Deno.test('legacy { tier } body still works: premium and standard → complet monthly', async () => {
   const a = w0();
   is((await run(a, { tier: 'premium' })).status, 200);
   eq([a.sessions[0].line, a.sessions[0].metadata.level, a.sessions[0].metadata.offer], [{ priceId: 'price_comp_m' }, 'complet', 'monthly']);
   const b = w0();
   is((await run(b, { tier: 'standard' })).status, 200);
-  eq(b.sessions[0].line, { priceId: 'price_ess_m' });
+  eq([b.sessions[0].line, b.sessions[0].metadata.level], [{ priceId: 'price_comp_m' }, 'complet']);
   const c = w0();
   is((await run(c, { tier: 'lifetime' })).status, 200);
   eq([c.sessions[0].mode, c.sessions[0].line, c.sessions[0].metadata.level], ['payment', { priceId: 'price_life' }, 'complet']);
@@ -117,7 +128,7 @@ Deno.test('an open Stripe subscription blocks a monthly checkout (409 has_subscr
 });
 
 Deno.test('lifetime owners cannot start any checkout (409 already_lifetime, replaces c1 lifetime_owner)', async () => {
-  for (const body of [{ tier: 'standard' }, { level: 'complet', offer: 'monthly' }, { offer: 'lifetime' }, { offer: 'upgrade_pass' }]) {
+  for (const body of [{ tier: 'standard' }, { level: 'complet', offer: 'monthly' }, { offer: 'lifetime' }, { offer: 'pass_3m' }, { offer: 'extension' }]) {
     const w = w0({
       current: { level: 'complet', access_until: null, source: 'lifetime' },
       grants: [grant({ level: 'complet', source: 'legacy', ends_at: null })],
@@ -153,11 +164,64 @@ Deno.test('profile customer id is used without a search and not re-saved', async
 });
 
 Deno.test('invalid or retired offers are 400 invalid_offer (replaces c1 invalid_tier), before any Stripe call', async () => {
-  const bodies = [{ tier: 'yearly' }, { tier: 'free' }, { tier: '' }, { tier: 'admin' }, {}, { offer: 'yearly' }, { offer: 'monthly' }, { offer: 'pass_3m', level: 'premium' }];
+  const bodies = [{ tier: 'yearly' }, { tier: 'free' }, { tier: '' }, { tier: 'admin' }, {}, { offer: 'yearly' }, { offer: 'essentiel' }];
   for (const body of bodies) {
     const w = w0();
     eq(codeOf(await run(w, body)), [400, 'invalid_offer'], JSON.stringify(body));
     eq(w.stripe, []);
+  }
+});
+
+Deno.test('pass_exam and upgrade_pass → 400 offer_not_sold with zero Stripe calls and no price lookup', async () => {
+  const essPass = { current: { level: 'essentiel', access_until: iso(45), source: 'pass' },
+    grants: [grant({ source: 'pass_3m', starts_at: iso(-45), ends_at: iso(45), amount_cents: 1999, created_at: iso(-45) })] };
+  for (const body of [{ offer: 'pass_exam', level: 'complet' }, { offer: 'pass_exam', level: 'essentiel' }, { offer: 'upgrade_pass' }]) {
+    for (const w of [w0(), w0(essPass), w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null } })]) {
+      eq(codeOf(await run(w, body)), [400, 'offer_not_sold'], JSON.stringify(body));
+      eq([w.stripe, w.created, w.saved, w.sessions, w.envReads], [[], [], [], [], []], JSON.stringify(body));
+    }
+  }
+});
+
+Deno.test('a free user asking for essentiel monthly gets a complet monthly session', async () => {
+  const w = w0();
+  is((await run(w, { level: 'essentiel', offer: 'monthly' })).status, 200);
+  const s = w.sessions[0];
+  eq([s.mode, s.line, s.trialDays], ['subscription', { priceId: 'price_comp_m' }, 3]);
+  eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' });
+});
+
+Deno.test('env: with only the 4 sold price ids set, every sold offer succeeds and the 5 other names are never read', async () => {
+  is(Object.keys(ENV).length, 4);
+  for (const name of UNSOLD_ENV) is(name in ENV, false, name);
+  const essPass = (p: Partial<W> = {}) => w0({
+    current: { level: 'essentiel', access_until: iso(45), source: 'pass' },
+    grants: [grant({ source: 'pass_3m', starts_at: iso(-45), ends_at: iso(45), amount_cents: 1999, created_at: iso(-45) })], ...p,
+  });
+  const legacyEss = () => w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' },
+    subs: { cus_1: [sub('s', 'active')] },
+    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ source: 'legacy' })],
+  });
+  const cases: [string, W, Record<string, unknown>, SessionLineExpect][] = [
+    ['monthly', w0(), { offer: 'monthly' }, { priceId: 'price_comp_m' }],
+    ['monthly (essentiel asked)', w0(), { level: 'essentiel', offer: 'monthly' }, { priceId: 'price_comp_m' }],
+    ['legacy standard tier', w0(), { tier: 'standard' }, { priceId: 'price_comp_m' }],
+    ['pass_3m', w0(), { offer: 'pass_3m' }, { priceId: 'price_comp_p3' }],
+    ['pass_3m (essentiel asked)', w0(), { level: 'essentiel', offer: 'pass_3m' }, { priceId: 'price_comp_p3' }],
+    ['pass_3m over a legacy essentiel monthly', legacyEss(), { offer: 'pass_3m' }, { priceId: 'price_comp_p3' }],
+    ['extension (essentiel pass)', essPass(), { level: 'essentiel', offer: 'extension' }, { priceId: 'price_comp_ext' }],
+    ['lifetime', w0(), { offer: 'lifetime' }, { priceId: 'price_life' }],
+  ];
+  for (const [name, w, body, line] of cases) {
+    const r = await run(w, body);
+    is(r.status, 200, name);
+    eq(w.sessions[0].line, line, name);
+    is(w.sessions[0].metadata.level, 'complet', name);
+    for (const n of w.envReads) is(UNSOLD_ENV.includes(n), false, `${name} read ${n}`);
+    is(w.envReads.length > 0, true, `${name} read its price id`);
+    for (const n of w.envReads) is(n in ENV, true, `${name}: ${n}`);
   }
 });
 
@@ -173,15 +237,17 @@ Deno.test('missing price configuration is 500 price_not_configured and Stripe is
 
 // ---- v2 ------------------------------------------------------------------
 
-Deno.test('a decide error (lower_level) makes no Stripe call at all', async () => {
-  const w = w0({
+Deno.test('a complet pass holder asking for essentiel: pass_3m is sold complet (no lower_level), monthly is has_pass with no Stripe call', async () => {
+  const pass = () => w0({
     current: { level: 'complet', access_until: iso(20), source: 'pass' },
     grants: [grant({ level: 'complet', source: 'pass_3m' })],
   });
-  for (const body of [{ level: 'essentiel', offer: 'pass_3m' }, { level: 'essentiel', offer: 'monthly' }]) {
-    eq(codeOf(await run(w, body)), [409, 'lower_level']);
-  }
-  eq([w.stripe, w.created, w.saved, w.sessions], [[], [], [], []]);
+  const m = pass();
+  eq(codeOf(await run(m, { level: 'essentiel', offer: 'monthly' })), [409, 'has_pass']);
+  eq([m.stripe, m.created, m.saved, m.sessions], [[], [], [], []]);
+  const p = pass();
+  is((await run(p, { level: 'essentiel', offer: 'pass_3m' })).status, 200);
+  eq([p.sessions[0].line, p.sessions[0].metadata.level], [{ priceId: 'price_comp_p3' }, 'complet']);
 });
 
 Deno.test('ledger-only errors (has_pass, nothing_to_upgrade) make no Stripe call', async () => {
@@ -191,7 +257,7 @@ Deno.test('ledger-only errors (has_pass, nothing_to_upgrade) make no Stripe call
   });
   eq(codeOf(await run(w, { level: 'complet', offer: 'monthly' })), [409, 'has_pass']);
   const f = w0();
-  eq(codeOf(await run(f, { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
+  eq(codeOf(await run(f, { offer: 'extension' })), [409, 'nothing_to_upgrade']);
   eq([w.stripe, f.stripe], [[], []]);
 });
 
@@ -200,17 +266,6 @@ Deno.test('monthly with a future exam date carries the cancel time; no customer 
   is((await run(w, { level: 'essentiel', offer: 'monthly' })).status, 200);
   is(typeof w.sessions[0].cancelAt, 'number');
   eq(w.stripe, ['customers.search', 'customers.create', 'checkout.sessions.create']);
-});
-
-Deno.test('upgrade_pass: price_data amount from the remaining essentiel pass time', async () => {
-  const w = w0({
-    current: { level: 'essentiel', access_until: iso(45), source: 'pass' },
-    grants: [grant({ source: 'pass_3m', starts_at: iso(-45), ends_at: iso(45), amount_cents: 1999, created_at: iso(-45) })],
-  });
-  is((await run(w, { offer: 'upgrade_pass' })).status, 200);
-  const s = w.sessions[0];
-  eq([s.mode, s.line], ['payment', { amountCents: 500, name: 'GoCivique – mise à niveau Complet' }]);
-  eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '500' });
 });
 
 Deno.test('lifetime with a recent payment: price_data with the credit deducted', async () => {
@@ -223,16 +278,51 @@ Deno.test('lifetime with a recent payment: price_data with the credit deducted',
   is(w.sessions[0].metadata.credit_cents, '1199');
 });
 
-Deno.test('pass bought over an essentiel monthly flags the monthly for cancellation', async () => {
+Deno.test('pass bought over a legacy essentiel monthly: complet, cancels the monthly, starts now', async () => {
+  for (const source of ['legacy', 'monthly']) {
+    const w = w0({
+      profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: source === 'legacy' ? 'standard' : null },
+      subs: { cus_1: [sub('s', 'active')] },
+      current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
+      grants: [grant({ source })],
+    });
+    is((await run(w, { level: 'essentiel', offer: 'pass_3m' })).status, 200, source);
+    eq(w.sessions[0].line, { priceId: 'price_comp_p3' }, source);
+    eq(w.sessions[0].metadata,
+      { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1', starts_now: '1' }, source);
+  }
+});
+
+Deno.test('pass bought over a complet monthly: cancels the monthly, no starts_now', async () => {
   const w = w0({
     profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null },
     subs: { cus_1: [sub('s', 'active')] },
-    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
-    grants: [grant({ source: 'monthly' })],
+    current: { level: 'complet', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ level: 'complet', source: 'monthly' })],
   });
-  is((await run(w, { level: 'essentiel', offer: 'pass_3m' })).status, 200);
-  eq(w.sessions[0].metadata.cancel_monthly_at_period_end, '1');
-  eq(w.sessions[0].line, { priceId: 'price_ess_p3' });
+  is((await run(w, { offer: 'pass_3m' })).status, 200);
+  eq(w.sessions[0].metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' });
+});
+
+Deno.test('legacy essentiel monthly + monthly → 409 has_subscription, no Stripe call', async () => {
+  const w = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' },
+    subs: { cus_1: [sub('s', 'active')] },
+    current: { level: 'essentiel', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ source: 'legacy' })],
+  });
+  eq(codeOf(await run(w, { level: 'complet', offer: 'monthly' })), [409, 'has_subscription']);
+  eq([w.stripe, w.sessions], [[], []]);
+});
+
+Deno.test('Stripe-only open subscription past its last essentiel grant + pass_3m → starts_now from the ledger level', async () => {
+  const w = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' },
+    subs: { cus_1: [sub('s', 'past_due')] },
+    grants: [grant({ source: 'legacy', starts_at: iso(-40), ends_at: iso(-10), created_at: iso(-40) })],
+  });
+  is((await run(w, { offer: 'pass_3m' })).status, 200);
+  eq([w.sessions[0].metadata.cancel_monthly_at_period_end, w.sessions[0].metadata.starts_now], ['1', '1']);
 });
 
 Deno.test('a database error propagates (generic 500 in index.ts), it never defaults to free', async () => {
@@ -266,6 +356,23 @@ Deno.test('ledgerState: active grants, upgradeable essentiel passes, last-30-day
     ['extension', iso(40), iso(71)],
   ]);
   eq(s.paymentsLast30d, [999, 799]);
+  // the latest-ending subscription grant (ended or not) is essentiel monthly
+  is(s.lastSubscriptionLevel, 'essentiel');
+});
+
+Deno.test('ledgerState.lastSubscriptionLevel: level of the latest-ending non-revoked monthly/legacy grant, else null', () => {
+  const free = { level: 'free', access_until: null, source: null };
+  is(ledgerState(free, [], NOW).lastSubscriptionLevel, null);
+  is(ledgerState(free, [grant({ source: 'pass_3m' })], NOW).lastSubscriptionLevel, null, 'passes do not count');
+  is(ledgerState(free, [
+    grant({ level: 'complet', source: 'monthly', starts_at: iso(-70), ends_at: iso(-40) }),
+    grant({ level: 'essentiel', source: 'legacy', starts_at: iso(-40), ends_at: iso(-10) }),
+  ], NOW).lastSubscriptionLevel, 'essentiel');
+  is(ledgerState(free, [
+    grant({ level: 'essentiel', source: 'legacy', starts_at: iso(-40), ends_at: iso(-10) }),
+    grant({ level: 'complet', source: 'monthly', starts_at: iso(-10), ends_at: iso(20), revoked_at: iso(-1) }),
+  ], NOW).lastSubscriptionLevel, 'essentiel', 'revoked rows ignored');
+  is(ledgerState(free, [grant({ level: 'complet', source: 'legacy', ends_at: null })], NOW).lastSubscriptionLevel, null, 'open-ended rows ignored');
 });
 
 Deno.test('ledgerState rejects unknown levels, sources and dates instead of guessing', () => {
@@ -360,10 +467,48 @@ Deno.test('backfilled legacy complet grant with a NULL end → already_lifetime'
   eq(w.stripe, []);
 });
 
-Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → payment flagged to cancel the monthly', async () => {
+Deno.test('Stripe open, no active grant: starts_now follows the LATER subscription grant (complet then essentiel, and the reverse)', async () => {
+  const older = { starts_at: iso(-70), ends_at: iso(-40), created_at: iso(-70) };
+  const later = { starts_at: iso(-40), ends_at: iso(-10), created_at: iso(-40) };
+  const essLast = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'standard' },
+    subs: { cus_1: [sub('s', 'past_due')] },
+    grants: [grant({ level: 'complet', source: 'monthly', ...older }), grant({ level: 'essentiel', source: 'legacy', ...later })],
+  });
+  is((await run(essLast, { offer: 'pass_3m' })).status, 200);
+  eq([essLast.sessions[0].metadata.cancel_monthly_at_period_end, essLast.sessions[0].metadata.starts_now], ['1', '1']);
+  const compLast = w0({
+    profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: null },
+    subs: { cus_1: [sub('s', 'past_due')] },
+    grants: [grant({ level: 'essentiel', source: 'legacy', ...older }), grant({ level: 'complet', source: 'monthly', ...later })],
+  });
+  is((await run(compLast, { offer: 'pass_3m' })).status, 200);
+  eq([compLast.sessions[0].metadata.cancel_monthly_at_period_end, 'starts_now' in compLast.sessions[0].metadata], ['1', false]);
+});
+
+Deno.test('v2 body with a non-string offer (number, null) and no tier → 400 invalid_offer, no Stripe call', async () => {
+  for (const body of [{ offer: 42, level: 'complet' }, { offer: null, level: 'complet' }, { offer: 0 }, { offer: null }]) {
+    const w = w0();
+    eq(codeOf(await run(w, body)), [400, 'invalid_offer'], JSON.stringify(body));
+    eq([w.stripe, w.envReads], [[], []], JSON.stringify(body));
+  }
+});
+
+Deno.test('{ tier: lifetime } from a lifetime owner → 409 already_lifetime, no Stripe call', async () => {
+  for (const w of [
+    w0({ current: { level: 'complet', access_until: null, source: 'lifetime' }, grants: [grant({ level: 'complet', source: 'lifetime', ends_at: null })] }),
+    w0({ profile: { stripe_customer_id: 'cus_1', display_name: null, subscription_tier: 'lifetime' } }),
+  ]) {
+    eq(codeOf(await run(w, { tier: 'lifetime' })), [409, 'already_lifetime']);
+    eq(w.stripe, []);
+  }
+});
+
+Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → payment flagged to cancel the monthly, no starts_now', async () => {
   const w = w0({ customersByUser: { u1: 'cus_meta' }, subs: { cus_meta: [sub('s', 'active')] } });
   is((await run(w, { level: 'essentiel', offer: 'pass_3m' })).status, 200);
   eq([w.sessions[0].mode, w.sessions[0].metadata.cancel_monthly_at_period_end], ['payment', '1']);
+  is('starts_now' in w.sessions[0].metadata, false);
 });
 
 Deno.test('customer found by metadata + has_subscription refusal → customer id not saved', async () => {
@@ -391,10 +536,10 @@ Deno.test('legacy and mixed bodies at handler level', async () => {
   eq(codeOf(await run(w0(), { tier: 'yearly' })), [400, 'invalid_offer']);
   const both = w0();
   is((await run(both, { tier: 'premium', offer: 'pass_3m', level: 'essentiel' })).status, 200);
-  eq([both.sessions[0].mode, both.sessions[0].line, both.sessions[0].metadata.offer], ['payment', { priceId: 'price_ess_p3' }, 'pass_3m']);
+  eq([both.sessions[0].mode, both.sessions[0].line, both.sessions[0].metadata.offer], ['payment', { priceId: 'price_comp_p3' }, 'pass_3m']);
   const nul = w0();
   is((await run(nul, { tier: 'standard', offer: null })).status, 200);
-  eq(nul.sessions[0].line, { priceId: 'price_ess_m' });
+  eq(nul.sessions[0].line, { priceId: 'price_comp_m' });
 });
 
 Deno.test('ledgerState boundaries: ends_at == now, future start, 30-day edge, string amounts', () => {

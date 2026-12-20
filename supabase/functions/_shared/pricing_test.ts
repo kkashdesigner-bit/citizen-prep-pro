@@ -9,6 +9,7 @@ import {
   PRICE_CENTS,
   UPGRADE_GAP_CENTS,
   priceEnvVar,
+  SOLD_OFFERS,
 } from './pricing.ts';
 
 const DAY = 86_400_000;
@@ -24,6 +25,18 @@ Deno.test('price ladder: each longer option beats repeated monthly, lifetime is 
   is(6 * 799 > 2999, true);
   is(6 * 1199 > 4499, true);
   for (const level of [e, c]) for (const p of Object.values(level)) is(lifetime > p, true, `lifetime > ${p}`);
+});
+
+Deno.test('SOLD_OFFERS: only the four complet offers are sold', () => {
+  eq([...SOLD_OFFERS], ['monthly', 'pass_3m', 'extension', 'lifetime']);
+  is(Object.isFrozen(SOLD_OFFERS), true, 'frozen');
+});
+
+Deno.test('sold ladder (complet): 3 monthly > pass_3m, lifetime > pass_3m', () => {
+  const c = PRICE_CENTS.complet;
+  eq([c.monthly, c.pass_3m, c.extension, PRICE_CENTS.lifetime], [1199, 2999, 999, 6999]);
+  is(3 * c.monthly > c.pass_3m, true, '3×1199 > 2999');
+  is(PRICE_CENTS.lifetime > c.pass_3m, true, '6999 > 2999');
 });
 
 Deno.test('price ladder: at each level the extension costs less than the monthly', () => {

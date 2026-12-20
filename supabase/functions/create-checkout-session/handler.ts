@@ -2,12 +2,16 @@
 // index.ts does auth, rate limiting and request parsing, wires the deps to
 // Supabase (service role) and Stripe, then calls createCheckout.
 //
-// Request body: { level?: 'essentiel'|'complet', offer: Offer | 'upgrade_pass', return_url }
-//   (legacy { tier: 'standard'|'premium'|'lifetime' } is still accepted, see requestFromBody)
+// Request body: { level?, offer: 'monthly'|'pass_3m'|'extension'|'lifetime', return_url }
+//   Every sold offer is complet; `level` is ignored. Legacy { tier: 'standard'|'premium'|
+//   'lifetime' } is still accepted (see requestFromBody): standard/premium → complet monthly.
+//   A new purchase only ever reads STRIPE_COMPLET_MONTHLY_PRICE_ID, STRIPE_COMPLET_PASS3_PRICE_ID,
+//   STRIPE_COMPLET_EXTENSION_PRICE_ID and STRIPE_LIFETIME_V2_PRICE_ID.
 // Responses:
 //   200 { url }                                     → redirect to Stripe Checkout
-//   400 { error, code: 'invalid_offer' }
-//   409 { error, code: 'lower_level' | 'has_pass' | 'has_subscription' | 'already_lifetime' | 'nothing_to_upgrade' }
+//   400 { error, code: 'invalid_offer' }            unknown offer
+//   400 { error, code: 'offer_not_sold' }           pass_exam, upgrade_pass (retired)
+//   409 { error, code: 'lower_level' (can no longer happen) | 'has_pass' | 'has_subscription' | 'already_lifetime' | 'nothing_to_upgrade' }
 //   500 { error, code: 'price_not_configured' }
 //
 // Order of work, so that a refused checkout never touches Stripe:
@@ -84,6 +88,7 @@ export interface CheckoutResult {
 
 const MESSAGES: Record<string, string> = {
   invalid_offer: 'Offre invalide',
+  offer_not_sold: "Cette offre n'est plus proposée.",
   lower_level: 'Vous avez déjà accès à une formule supérieure.',
   has_pass: 'Vous avez déjà un pass en cours.',
   has_subscription: 'Vous avez déjà un abonnement actif.',
@@ -96,6 +101,7 @@ const fail = (status: number, code: string): CheckoutResult => ({ status, body: 
 const LEVELS = new Set(['essentiel', 'complet']);
 const SOURCES = new Set(['monthly', 'pass_3m', 'pass_exam', 'extension', 'lifetime', 'legacy']);
 const PASS_SOURCES = new Set(['pass_3m', 'pass_exam', 'extension']);
+const SUBSCRIPTION_SOURCES = new Set(['monthly', 'legacy']);
 const DAY_MS = 86_400_000;
 
 function date(v: string, what: string): Date {
@@ -109,12 +115,16 @@ export function ledgerState(
   current: CurrentAccessRow,
   grants: GrantRow[],
   now: Date,
-): Pick<CheckoutState, 'level' | 'accessUntil' | 'source' | 'activeBySource' | 'grantsForUpgrade' | 'paymentsLast30d'> {
+): Pick<
+  CheckoutState,
+  'level' | 'accessUntil' | 'source' | 'activeBySource' | 'grantsForUpgrade' | 'paymentsLast30d' | 'lastSubscriptionLevel'
+> {
   if (current.level !== 'free' && !LEVELS.has(current.level)) throw new Error('ledgerState: unknown current level');
   const t = now.getTime();
   const activeBySource: CheckoutState['activeBySource'] = [];
   const grantsForUpgrade: CheckoutState['grantsForUpgrade'] = [];
   const paymentsLast30d: number[] = [];
+  let lastSub: { level: Level; ends: number } | null = null;
   for (const g of grants) {
     if (!LEVELS.has(g.level)) throw new Error('ledgerState: unknown grant level');
     if (!SOURCES.has(g.source)) throw new Error('ledgerState: unknown grant source');
@@ -122,6 +132,9 @@ export function ledgerState(
     const ends = g.ends_at === null ? null : date(g.ends_at, 'ends_at');
     const created = date(g.created_at, 'created_at');
     if (g.revoked_at !== null) continue;
+    if (SUBSCRIPTION_SOURCES.has(g.source) && ends !== null && (lastSub === null || ends.getTime() > lastSub.ends)) {
+      lastSub = { level: g.level as Level, ends: ends.getTime() };
+    }
     if (starts.getTime() <= t && (ends === null || ends.getTime() > t)) {
       activeBySource.push({ source: g.source as GrantSource, level: g.level as Level });
     }
@@ -142,11 +155,12 @@ export function ledgerState(
     activeBySource,
     grantsForUpgrade,
     paymentsLast30d,
+    lastSubscriptionLevel: lastSub?.level ?? null,
   };
 }
 
+// Only a credited lifetime uses price_data now (upgrade_pass is no longer sold).
 const PRODUCT_NAMES: Record<string, string> = {
-  upgrade_pass: 'GoCivique – mise à niveau Complet',
   lifetime: 'GoCivique – Accès à vie Complet',
 };
 
@@ -172,7 +186,7 @@ export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
     success_url: p.successUrl,
     cancel_url: p.cancelUrl,
     // Promotion codes only on fixed catalogue prices: a price_data amount already
-    // carries a credit (lifetime) or a pro-rata (upgrade_pass), coupons must not stack.
+    // carries a credit (lifetime), coupons must not stack.
     allow_promotion_codes: 'priceId' in p.line,
     locale: 'fr',
     metadata: p.metadata,

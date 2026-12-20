@@ -272,7 +272,7 @@ Deno.test('a sub that already ends at an exam date after its period end is cut b
   ]);
 });
 
-Deno.test('a pass bought before legacy_sync does not stack after the legacy-sub backfill; sync leaves no gap', async () => {
+Deno.test('a pass bought before legacy_sync waits for the Stripe paid period, not the legacy-sub backfill; sync leaves no gap', async () => {
   const w = world({
     profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
     grants: [grant('bf', { source: 'legacy', stripe_ref: 'legacy-sub-u1', starts_at: T('2026-12-19T00:00:00Z'), ends_at: T('2027-01-23T00:00:00Z'), amount_cents: 0 })],
@@ -282,7 +282,8 @@ Deno.test('a pass bought before legacy_sync does not stack after the legacy-sub 
   is((await handleStripeEvent(evt('evt_bf', 'checkout.session.completed',
     clover.paySession('cs_bf', { level: 'essentiel', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
   const pass = w.grants.find((g) => g.stripe_ref === 'pi_cs_bf')!;
-  eq([iso(pass.starts_at), iso(pass.ends_at)], [iso(NOW), '2027-03-20T10:00:00.000Z'], 'starts now, not after the 35-day backfill');
+  eq([iso(pass.starts_at), iso(pass.ends_at)], ['2026-12-28T00:00:00.000Z', '2027-03-28T00:00:00.000Z'],
+    'starts at the subscription\'s current_period_end, not after the 35-day backfill');
 
   const d = deps(w);
   const sync: LegacySyncDeps = {
@@ -295,9 +296,158 @@ Deno.test('a pass bought before legacy_sync does not stack after the legacy-sub 
   const essentiel = live(w).filter((g) => g.level === 'essentiel').sort((a, b) => a.starts_at.getTime() - b.starts_at.getTime());
   eq(essentiel.map((g) => [iso(g.starts_at), iso(g.ends_at)]), [
     ['2026-11-28T00:00:00.000Z', '2026-12-28T00:00:00.000Z'],
-    [iso(NOW), '2027-03-20T10:00:00.000Z'],
+    ['2026-12-28T00:00:00.000Z', '2027-03-28T00:00:00.000Z'],
   ]);
   for (let i = 1; i < essentiel.length; i++) is(essentiel[i].starts_at <= essentiel[i - 1].ends_at!, true, 'no gap');
+});
+
+Deno.test('pass with starts_now over a legacy essentiel monthly → complet grant from now; the monthly ends with its period', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('L', { source: 'legacy', stripe_ref: 'in_L', starts_at: T('2026-12-05T00:00:00Z'), ends_at: T('2027-01-05T00:00:00Z'), amount_cents: 699 })],
+    subs: { cus_u1: [sub('sub_L', 'active', null, { productId: CFG.standardProductId,
+      current_period_start: unix('2026-12-05T00:00:00Z'), current_period_end: unix('2027-01-05T00:00:00Z') })] },
+  });
+  is((await handleStripeEvent(evt('evt_sn', 'checkout.session.completed', clover.paySession('cs_sn',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1', starts_now: '1' })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_sn')!;
+  eq([g.level, g.source, iso(g.starts_at), iso(g.ends_at)], ['complet', 'pass_3m', iso(NOW), '2027-03-20T10:00:00.000Z']);
+  eq(w.subUpdates, [{ id: 'sub_L', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } }]);
+  eq(iso(byId(w, 'L').ends_at), '2027-01-05T00:00:00.000Z', 'the legacy grant is untouched');
+});
+
+Deno.test('pass without starts_now over a legacy essentiel monthly → starts at that monthly\'s period end', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('L', { source: 'legacy', stripe_ref: 'in_L', starts_at: T('2026-12-05T00:00:00Z'), ends_at: T('2027-01-05T00:00:00Z'), amount_cents: 699 })],
+  });
+  is((await handleStripeEvent(evt('evt_ns', 'checkout.session.completed', clover.paySession('cs_ns',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_ns')!;
+  eq([g.level, iso(g.starts_at), iso(g.ends_at)], ['complet', '2027-01-05T00:00:00.000Z', '2027-04-05T00:00:00.000Z']);
+});
+
+Deno.test('complet monthly + pass (no starts_now) → starts at the monthly\'s end', async () => {
+  const w = world({
+    profiles: [profile('u1')],
+    grants: [grant('M', { level: 'complet', source: 'monthly', stripe_ref: 'in_M', starts_at: T('2026-12-10T00:00:00Z'), ends_at: T('2027-01-10T00:00:00Z'), amount_cents: 1199 })],
+  });
+  is((await handleStripeEvent(evt('evt_cm', 'checkout.session.completed', clover.paySession('cs_cm',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_cm')!;
+  eq([iso(g.starts_at), iso(g.ends_at)], ['2027-01-10T00:00:00.000Z', '2027-04-10T00:00:00.000Z']);
+});
+
+Deno.test('extension over a legacy essentiel pass adds time: complet from the pass end, one month', async () => {
+  const w = world({
+    profiles: [profile('u1')],
+    grants: [grant('E', { level: 'essentiel', source: 'pass_3m', starts_at: T('2026-11-20T00:00:00Z'), ends_at: T('2027-02-20T00:00:00Z') })],
+  });
+  is((await handleStripeEvent(evt('evt_ext', 'checkout.session.completed', clover.paySession('cs_ext',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'extension' }, { amount_total: 999 })), deps(w))).status, 200);
+  eq(live(w).map((g) => [g.level, g.source, iso(g.starts_at), iso(g.ends_at)]).sort(), [
+    ['complet', 'extension', '2027-02-20T00:00:00.000Z', '2027-03-20T00:00:00.000Z'],
+    ['essentiel', 'pass_3m', '2026-11-20T00:00:00.000Z', '2027-02-20T00:00:00.000Z'],
+  ]);
+  const accessEnd = Math.max(...live(w).map((g) => g.ends_at!.getTime()));
+  is(new Date(accessEnd).toISOString(), '2027-03-20T00:00:00.000Z', 'access moves by one month');
+});
+
+Deno.test('extension stacks after the later of the live pass end (any level) and the complet chain', async () => {
+  const w = world({
+    profiles: [profile('u1')],
+    grants: [
+      grant('E', { level: 'essentiel', source: 'pass_3m', starts_at: T('2026-11-20T00:00:00Z'), ends_at: T('2027-02-20T00:00:00Z') }),
+      grant('C', { level: 'complet', source: 'pass_3m', starts_at: T('2027-02-20T00:00:00Z'), ends_at: T('2027-05-20T00:00:00Z') }),
+      grant('R', { level: 'essentiel', source: 'pass_exam', ends_at: T('2027-09-01T00:00:00Z'), revoked_at: T('2026-12-01T00:00:00Z') }),
+    ],
+  });
+  is((await handleStripeEvent(evt('evt_ext2', 'checkout.session.completed', clover.paySession('cs_ext2',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'extension' }, { amount_total: 999 })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_ext2')!;
+  eq([iso(g.starts_at), iso(g.ends_at)], ['2027-05-20T00:00:00.000Z', '2027-06-20T00:00:00.000Z']);
+});
+
+Deno.test('premium legacy subscriber with only the backfill + pass_3m → the pass starts at the subscription current_period_end', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('bf', { level: 'complet', source: 'legacy', stripe_ref: 'legacy-sub-u1', starts_at: T('2026-12-19T00:00:00Z'), ends_at: T('2027-01-23T00:00:00Z'), amount_cents: 0 })],
+    subs: { cus_u1: [sub('sub_P', 'active', null, { productId: CFG.premiumProductId,
+      current_period_start: unix('2026-12-05T00:00:00Z'), current_period_end: unix('2027-01-05T00:00:00Z') })] },
+  });
+  is((await handleStripeEvent(evt('evt_pb', 'checkout.session.completed', clover.paySession('cs_pb',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_pb')!;
+  eq([g.level, iso(g.starts_at), iso(g.ends_at)], ['complet', '2027-01-05T00:00:00.000Z', '2027-04-05T00:00:00.000Z']);
+  eq(w.subUpdates, [{ id: 'sub_P', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } }]);
+});
+
+Deno.test('pass processed after the period rolled but before the renewal invoice.paid → starts at the new period end; the invoice grant does not overlap', async () => {
+  const w = world({
+    profiles: [profile('u1')],
+    grants: [grant('M', { level: 'complet', source: 'monthly', stripe_ref: 'in_old', starts_at: T('2026-11-20T09:00:00Z'), ends_at: T('2026-12-20T09:00:00Z'), amount_cents: 1199 })],
+    subs: { cus_u1: [sub('sub_c', 'active', 'price_com_m', {
+      current_period_start: unix('2026-12-20T09:00:00Z'), current_period_end: unix('2027-01-20T09:00:00Z') })] },
+  });
+  is((await handleStripeEvent(evt('evt_race', 'checkout.session.completed', clover.paySession('cs_race',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  const pass = w.grants.find((x) => x.stripe_ref === 'pi_cs_race')!;
+  eq([iso(pass.starts_at), iso(pass.ends_at)], ['2027-01-20T09:00:00.000Z', '2027-04-20T09:00:00.000Z']);
+  is((await handleStripeEvent(evt('evt_race_inv', 'invoice.paid', clover.invoice('in_new', 'sub_c', 'price_com_m', 'prod_v2',
+    '2026-12-20T09:00:00Z', '2027-01-20T09:00:00Z', 1199)), deps(w))).status, 200);
+  const inv = w.grants.find((x) => x.stripe_ref === 'in_new')!;
+  eq([iso(inv.starts_at), iso(inv.ends_at)], ['2026-12-20T09:00:00.000Z', '2027-01-20T09:00:00.000Z']);
+  is(inv.ends_at!.getTime() <= pass.starts_at.getTime(), true, 'no overlap');
+  is(inv.ends_at!.getTime(), pass.starts_at.getTime(), 'no gap');
+});
+
+Deno.test('starts_now ignores the Stripe paid period too (the lower-level monthly is not waited for)', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('bf', { source: 'legacy', stripe_ref: 'legacy-sub-u1', starts_at: T('2026-12-19T00:00:00Z'), ends_at: T('2027-01-23T00:00:00Z'), amount_cents: 0 })],
+    subs: { cus_u1: [sub('sub_L', 'active', null, { productId: CFG.standardProductId, current_period_end: unix('2027-01-05T00:00:00Z') })] },
+  });
+  is((await handleStripeEvent(evt('evt_sn2', 'checkout.session.completed', clover.paySession('cs_sn2',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1', starts_now: '1' })), deps(w))).status, 200);
+  eq(iso(w.grants.find((x) => x.stripe_ref === 'pi_cs_sn2')!.starts_at), iso(NOW));
+});
+
+for (const status of ['unpaid', 'paused', 'incomplete']) {
+  Deno.test(`pass with cancel_monthly_at_period_end: an open ${status} subscription is canceled now, not at period end`, async () => {
+    const w = world({
+      profiles: [profile('u1')],
+      subs: { cus_u1: [sub('sub_x', status, 'price_ess_m'), sub('sub_a', 'active', 'price_com_m')] },
+    });
+    is((await handleStripeEvent(evt(`evt_st_${status}`, 'checkout.session.completed', clover.paySession(`cs_st_${status}`,
+      { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+    eq(w.canceled, ['sub_x'], status);
+    eq(w.subUpdates.map((u) => u.id), ['sub_a'], `${status}: only the running one is cut at period end`);
+    // the non-running subscription gives no paid period to wait for: only the active one does
+    eq(iso(w.grants.find((x) => x.stripe_ref === `pi_cs_st_${status}`)!.starts_at), '2027-01-20T10:00:00.000Z', status);
+  });
+}
+
+Deno.test('a non-running subscription alone: canceled now, and the pass starts now', async () => {
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_u', 'unpaid', 'price_ess_m')] } });
+  is((await handleStripeEvent(evt('evt_un', 'checkout.session.completed', clover.paySession('cs_un',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  eq([w.canceled, w.subUpdates], [['sub_u'], []]);
+  eq(iso(w.grants[0].starts_at), iso(NOW));
+});
+
+Deno.test('in-flight pre-deploy complet pass_3m session without starts_now from a legacy essentiel holder → starts at the period end, contiguous', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('L', { source: 'legacy', stripe_ref: 'in_L', starts_at: T('2026-12-05T00:00:00Z'), ends_at: T('2027-01-05T00:00:00Z'), amount_cents: 699 })],
+    subs: { cus_u1: [sub('sub_L', 'active', null, { productId: CFG.standardProductId,
+      current_period_start: unix('2026-12-05T00:00:00Z'), current_period_end: unix('2027-01-05T00:00:00Z') })] },
+  });
+  is((await handleStripeEvent(evt('evt_if', 'checkout.session.completed', clover.paySession('cs_if',
+    { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
+  const g = w.grants.find((x) => x.stripe_ref === 'pi_cs_if')!;
+  eq([g.level, iso(g.starts_at), iso(g.ends_at)], ['complet', '2027-01-05T00:00:00.000Z', '2027-04-05T00:00:00.000Z']);
+  is(g.starts_at.getTime(), byId(w, 'L').ends_at!.getTime(), 'contiguous with the legacy period, nothing lost');
+  eq(w.subUpdates.map((u) => u.id), ['sub_L']);
 });
 
 Deno.test('lifetime → complet open-ended grant, then open subscriptions canceled now', async () => {

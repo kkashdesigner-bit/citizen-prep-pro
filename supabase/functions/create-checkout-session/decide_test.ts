@@ -25,6 +25,8 @@ const essMonthly = (p: Partial<CheckoutState> = {}) =>
   st({ level: 'essentiel', accessUntil: until, source: 'subscription', activeBySource: [{ source: 'monthly', level: 'essentiel' }], ...p });
 const compMonthly = (p: Partial<CheckoutState> = {}) =>
   st({ level: 'complet', accessUntil: until, source: 'subscription', activeBySource: [{ source: 'monthly', level: 'complet' }], ...p });
+const legacyEssMonthly = (p: Partial<CheckoutState> = {}) =>
+  st({ level: 'essentiel', accessUntil: until, source: 'subscription', activeBySource: [{ source: 'legacy', level: 'essentiel' }], ...p });
 const lifetimeOwner = () =>
   st({ level: 'complet', accessUntil: null, source: 'lifetime', activeBySource: [{ source: 'lifetime', level: 'complet' }] });
 
@@ -41,14 +43,45 @@ Deno.test('free + complet monthly, no exam date → subscription, 3-day trial, n
   });
 });
 
-Deno.test('essentiel monthly with an exam date → cancelAt = examCancelAt(date, now)', () => {
+Deno.test('monthly with an exam date → cancelAt = examCancelAt(date, now)', () => {
   const now = new Date('2026-12-20T10:00:00Z');
-  const d = decideCheckout(st({ examDate: '2027-02-04', now }), { level: 'essentiel', offer: 'monthly' });
+  const d = decideCheckout(st({ examDate: '2027-02-04', now }), { level: 'complet', offer: 'monthly' });
   if (d.kind !== 'subscription') throw new Error(`expected subscription, got ${d.kind}`);
   const expected = examCancelAt('2027-02-04', now);
   is(typeof expected, 'number');
   is(d.cancelAt, expected);
-  is(d.priceEnv, 'STRIPE_ESSENTIEL_MONTHLY_PRICE_ID');
+  is(d.priceEnv, 'STRIPE_COMPLET_MONTHLY_PRICE_ID');
+});
+
+Deno.test('free user asking for essentiel monthly is sold complet monthly (the request level is ignored)', () => {
+  const d = decideCheckout(st(), { level: 'essentiel', offer: 'monthly' });
+  eq(d, {
+    kind: 'subscription',
+    priceEnv: 'STRIPE_COMPLET_MONTHLY_PRICE_ID',
+    trialDays: 3,
+    cancelAt: null,
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' },
+  });
+  // no level, or a bogus one, is ignored too
+  for (const r of [{ offer: 'monthly' }, { offer: 'monthly', level: 'premium' }, { offer: 'monthly', level: 7 }]) {
+    const x = decideCheckout(st(), r);
+    if (x.kind !== 'subscription') throw new Error(`${JSON.stringify(r)}: expected subscription, got ${x.kind}`);
+    eq([x.priceEnv, x.metadata.level], ['STRIPE_COMPLET_MONTHLY_PRICE_ID', 'complet'], JSON.stringify(r));
+  }
+});
+
+Deno.test('pass_exam and upgrade_pass are no longer sold → 400 offer_not_sold', () => {
+  for (const r of [{ offer: 'pass_exam', level: 'complet' }, { offer: 'pass_exam', level: 'essentiel' }, { offer: 'pass_exam' }, { offer: 'upgrade_pass' }]) {
+    eq(err(decideCheckout(st(), r)), [400, 'offer_not_sold'], JSON.stringify(r));
+  }
+  // even for an essentiel pass holder who could have upgraded before
+  const start = new Date(NOW.getTime() - 45 * DAY), end = new Date(NOW.getTime() + 45 * DAY);
+  const essPass = st({
+    level: 'essentiel', accessUntil: end, source: 'pass',
+    activeBySource: [{ source: 'pass_3m', level: 'essentiel' }],
+    grantsForUpgrade: [{ offer: 'pass_3m', startsAt: start, endsAt: end }],
+  });
+  eq(err(decideCheckout(essPass, { offer: 'upgrade_pass' })), [400, 'offer_not_sold']);
 });
 
 Deno.test('exam date today or yesterday → cancelAt null', () => {
@@ -65,13 +98,16 @@ Deno.test('trial already used → trialDays 0', () => {
   is(d.trialDays, 0);
 });
 
-Deno.test('complet active + essentiel pass_3m or monthly → 409 lower_level', () => {
+Deno.test('lower_level can no longer happen: an essentiel request from a complet user is sold complet', () => {
   const complet = st({ level: 'complet', accessUntil: until, source: 'pass', activeBySource: [{ source: 'pass_3m', level: 'complet' }] });
-  eq(err(decideCheckout(complet, { level: 'essentiel', offer: 'pass_3m' })), [409, 'lower_level']);
-  eq(err(decideCheckout(complet, { level: 'essentiel', offer: 'monthly' })), [409, 'lower_level']);
-  eq(err(decideCheckout(complet, { level: 'essentiel', offer: 'pass_exam' })), [409, 'lower_level']);
-  // lower_level wins over has_subscription
-  eq(err(decideCheckout(compMonthly(), { level: 'essentiel', offer: 'monthly' })), [409, 'lower_level']);
+  const d = decideCheckout(complet, { level: 'essentiel', offer: 'pass_3m' });
+  eq(d, {
+    kind: 'payment',
+    priceEnv: 'STRIPE_COMPLET_PASS3_PRICE_ID',
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' },
+  });
+  eq(err(decideCheckout(complet, { level: 'essentiel', offer: 'monthly' })), [409, 'has_pass']);
+  eq(err(decideCheckout(compMonthly(), { level: 'essentiel', offer: 'monthly' })), [409, 'has_subscription']);
 });
 
 Deno.test('an active subscription (any level, legacy, or open in Stripe) blocks monthly → 409 has_subscription', () => {
@@ -82,27 +118,51 @@ Deno.test('an active subscription (any level, legacy, or open in Stripe) blocks 
   eq(err(decideCheckout(st({ hasOpenStripeSubscription: true }), { level: 'essentiel', offer: 'monthly' })), [409, 'has_subscription']);
 });
 
+Deno.test('legacy essentiel monthly + monthly → 409 has_subscription (whatever level is asked)', () => {
+  for (const r of [{ offer: 'monthly' }, { level: 'essentiel', offer: 'monthly' }, { level: 'complet', offer: 'monthly' }]) {
+    eq(err(decideCheckout(legacyEssMonthly(), r)), [409, 'has_subscription'], JSON.stringify(r));
+  }
+});
+
 Deno.test('essentiel pass active + essentiel monthly → 409 has_pass', () => {
   const pass = st({ level: 'essentiel', accessUntil: until, source: 'pass', activeBySource: [{ source: 'pass_3m', level: 'essentiel' }] });
   eq(err(decideCheckout(pass, { level: 'essentiel', offer: 'monthly' })), [409, 'has_pass']);
   eq(err(decideCheckout(pass, { level: 'complet', offer: 'monthly' })), [409, 'has_pass']);
 });
 
-Deno.test('essentiel monthly active + essentiel pass_3m → payment that cancels the monthly at period end', () => {
-  const d = decideCheckout(essMonthly(), { level: 'essentiel', offer: 'pass_3m' });
+Deno.test('legacy essentiel monthly + pass_3m → complet payment that cancels the monthly and starts now', () => {
+  const d = decideCheckout(legacyEssMonthly(), { offer: 'pass_3m' });
   eq(d, {
     kind: 'payment',
-    priceEnv: 'STRIPE_ESSENTIEL_PASS3_PRICE_ID',
-    metadata: { supabase_user_id: 'u1', level: 'essentiel', offer: 'pass_3m', cancel_monthly_at_period_end: '1' },
+    priceEnv: 'STRIPE_COMPLET_PASS3_PRICE_ID',
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1', starts_now: '1' },
   });
+  // a v2 essentiel monthly (if any exists) is just as lower
+  const v2 = decideCheckout(essMonthly(), { level: 'essentiel', offer: 'pass_3m' });
+  if (v2.kind !== 'payment') throw new Error(`expected payment, got ${v2.kind}`);
+  eq([v2.priceEnv, v2.metadata.level, v2.metadata.cancel_monthly_at_period_end, v2.metadata.starts_now],
+    ['STRIPE_COMPLET_PASS3_PRICE_ID', 'complet', '1', '1']);
 });
 
-Deno.test('pass without a monthly: no cancel flag; pass_exam uses its own price', () => {
-  const d = decideCheckout(st(), { level: 'complet', offer: 'pass_exam' });
+Deno.test('complet monthly + pass_3m → cancels the monthly, NO starts_now (same level waits)', () => {
+  const d = decideCheckout(compMonthly(), { level: 'complet', offer: 'pass_3m' });
   eq(d, {
     kind: 'payment',
-    priceEnv: 'STRIPE_COMPLET_PASSEXAM_PRICE_ID',
-    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'pass_exam' },
+    priceEnv: 'STRIPE_COMPLET_PASS3_PRICE_ID',
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' },
+  });
+  // complet legacy (old Premium) too
+  const prem = decideCheckout(st({ level: 'complet', accessUntil: until, source: 'subscription', activeBySource: [{ source: 'legacy', level: 'complet' }] }), { offer: 'pass_3m' });
+  if (prem.kind !== 'payment') throw new Error(`expected payment, got ${prem.kind}`);
+  eq([prem.metadata.cancel_monthly_at_period_end, 'starts_now' in prem.metadata], ['1', false]);
+});
+
+Deno.test('pass_3m without a monthly: no cancel flag, no starts_now', () => {
+  const d = decideCheckout(st(), { level: 'essentiel', offer: 'pass_3m' });
+  eq(d, {
+    kind: 'payment',
+    priceEnv: 'STRIPE_COMPLET_PASS3_PRICE_ID',
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' },
   });
 });
 
@@ -110,40 +170,12 @@ Deno.test('lifetime owner + any offer → 409 already_lifetime', () => {
   const reqs = [
     { level: 'complet', offer: 'monthly' },
     { level: 'complet', offer: 'pass_3m' },
-    { level: 'essentiel', offer: 'pass_exam' },
     { offer: 'extension' },
-    { offer: 'upgrade_pass' },
     { offer: 'lifetime' },
   ];
   for (const r of reqs) eq(err(decideCheckout(lifetimeOwner(), r)), [409, 'already_lifetime'], r.offer);
-});
-
-Deno.test('upgrade_pass: essentiel pass_3m with 45 of 90 days left → pay 500', () => {
-  const start = new Date(NOW.getTime() - 45 * DAY), end = new Date(NOW.getTime() + 45 * DAY);
-  const s = st({
-    level: 'essentiel', accessUntil: end, source: 'pass',
-    activeBySource: [{ source: 'pass_3m', level: 'essentiel' }],
-    grantsForUpgrade: [{ offer: 'pass_3m', startsAt: start, endsAt: end }],
-  });
-  const d = decideCheckout(s, { level: 'essentiel', offer: 'upgrade_pass' });
-  eq(d, {
-    kind: 'payment',
-    amountCents: 500,
-    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '500' },
-  });
-});
-
-Deno.test('upgrade_pass with nothing to upgrade → 409 nothing_to_upgrade', () => {
-  eq(err(decideCheckout(st(), { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
-  const complet = st({
-    level: 'complet', accessUntil: until, source: 'pass',
-    activeBySource: [{ source: 'pass_3m', level: 'complet' }],
-    // even with essentiel grants left, a complet user has nothing to upgrade
-    grantsForUpgrade: [{ offer: 'pass_3m', startsAt: NOW, endsAt: until }],
-  });
-  eq(err(decideCheckout(complet, { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
-  // essentiel via monthly only: no pass time to upgrade
-  eq(err(decideCheckout(essMonthly(), { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
+  // an offer that is not sold is refused first, as a bad request
+  for (const offer of ['pass_exam', 'upgrade_pass']) eq(err(decideCheckout(lifetimeOwner(), { offer })), [400, 'offer_not_sold'], offer);
 });
 
 Deno.test('lifetime: last-30-day payments are credited; none → fixed lifetime price', () => {
@@ -168,7 +200,7 @@ Deno.test('lifetime requested with level essentiel is treated as complet (and ne
   is(d.priceEnv, 'STRIPE_LIFETIME_V2_PRICE_ID');
 });
 
-Deno.test('extension: needs an active pass; level comes from the pass, not the request', () => {
+Deno.test('extension: needs an active pass (any level); always complet', () => {
   eq(err(decideCheckout(st(), { offer: 'extension' })), [409, 'nothing_to_upgrade']);
   eq(err(decideCheckout(compMonthly(), { offer: 'extension' })), [409, 'nothing_to_upgrade']);
   const compPass = st({ level: 'complet', accessUntil: until, source: 'pass', activeBySource: [{ source: 'pass_3m', level: 'complet' }] });
@@ -178,20 +210,29 @@ Deno.test('extension: needs an active pass; level comes from the pass, not the r
     priceEnv: 'STRIPE_COMPLET_EXTENSION_PRICE_ID',
     metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'extension' },
   });
-  // complet monthly + essentiel pass: the extension extends the essentiel pass
-  const mixed = compMonthly({ activeBySource: [{ source: 'monthly', level: 'complet' }, { source: 'pass_exam', level: 'essentiel' }] });
-  const m = decideCheckout(mixed, { offer: 'extension' });
-  if (m.kind !== 'payment') throw new Error(`expected payment, got ${m.kind}`);
-  is(m.priceEnv, 'STRIPE_ESSENTIEL_EXTENSION_PRICE_ID');
+  // an essentiel pass holder (legacy) is sold the complet extension too
+  for (const s of [
+    st({ level: 'essentiel', accessUntil: until, source: 'pass', activeBySource: [{ source: 'pass_exam', level: 'essentiel' }] }),
+    compMonthly({ activeBySource: [{ source: 'monthly', level: 'complet' }, { source: 'pass_exam', level: 'essentiel' }] }),
+  ]) {
+    eq(decideCheckout(s, { level: 'essentiel', offer: 'extension' }), {
+      kind: 'payment',
+      priceEnv: 'STRIPE_COMPLET_EXTENSION_PRICE_ID',
+      metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'extension' },
+    });
+  }
 });
 
-Deno.test('unknown offer, or monthly / pass without a valid level → 400 invalid_offer', () => {
-  for (const r of [{ offer: 'yearly' }, { offer: '' }, { offer: 'toString' }, { offer: 42 }, {}]) {
+Deno.test('unknown offer string → 400 invalid_offer (not offer_not_sold); level is never checked', () => {
+  for (const r of [{ offer: 'yearly' }, { offer: '' }, { offer: 'toString' }, { offer: 'hasOwnProperty' }, { offer: 'PASS_3M' }, { offer: 42 }, {}]) {
     eq(err(decideCheckout(st(), r as never)), [400, 'invalid_offer'], JSON.stringify(r));
   }
-  for (const offer of ['monthly', 'pass_3m', 'pass_exam']) {
-    eq(err(decideCheckout(st(), { offer })), [400, 'invalid_offer'], offer);
-    eq(err(decideCheckout(st(), { offer, level: 'premium' })), [400, 'invalid_offer'], offer);
+  for (const offer of ['monthly', 'pass_3m']) {
+    for (const level of [undefined, 'premium', 'essentiel']) {
+      const d = decideCheckout(st(), { offer, level });
+      if (d.kind === 'error') throw new Error(`${offer}/${level}: unexpected ${d.code}`);
+      is(d.metadata.level, 'complet', `${offer}/${level}`);
+    }
   }
   // invalid request wins over already_lifetime
   eq(err(decideCheckout(lifetimeOwner(), { offer: 'nope' })), [400, 'invalid_offer']);
@@ -207,9 +248,8 @@ Deno.test('every success result carries supabase_user_id, level and offer as str
   const cases: [CheckoutState, { level?: string; offer: string }][] = [
     [st(), { level: 'essentiel', offer: 'monthly' }],
     [st(), { level: 'complet', offer: 'pass_3m' }],
-    [st(), { level: 'essentiel', offer: 'pass_exam' }],
+    [legacyEssMonthly(), { offer: 'pass_3m' }],
     [essPass, { offer: 'extension' }],
-    [essPass, { offer: 'upgrade_pass' }],
     [st(), { offer: 'lifetime' }],
     [st({ paymentsLast30d: [799] }), { offer: 'lifetime' }],
   ];
@@ -220,6 +260,8 @@ Deno.test('every success result carries supabase_user_id, level and offer as str
       is(typeof d.metadata[k], 'string', `${r.offer}.${k}`);
     }
     is(d.metadata.supabase_user_id, 'u1');
+    is(d.metadata.level, 'complet', `${r.offer} is complet`);
+    for (const [k, v] of Object.entries(d.metadata)) is(typeof v, 'string', `${r.offer}.${k}`);
     if (d.kind === 'payment') is((d.priceEnv === undefined) !== (d.amountCents === undefined), true, `${r.offer} price xor amount`);
   }
 });
@@ -239,6 +281,10 @@ Deno.test('requestFromBody: legacy { tier } maps to (level, offer); offer wins w
   const d = decideCheckout(st(), requestFromBody({ tier: 'premium' }));
   if (d.kind !== 'subscription') throw new Error(`expected subscription, got ${d.kind}`);
   eq([d.priceEnv, d.metadata.level, d.metadata.offer], ['STRIPE_COMPLET_MONTHLY_PRICE_ID', 'complet', 'monthly']);
+  // legacy standard (was essentiel monthly) is now sold complet monthly
+  const std = decideCheckout(st(), requestFromBody({ tier: 'standard' }));
+  if (std.kind !== 'subscription') throw new Error(`expected subscription, got ${std.kind}`);
+  eq([std.priceEnv, std.metadata.level, std.metadata.offer], ['STRIPE_COMPLET_MONTHLY_PRICE_ID', 'complet', 'monthly']);
 });
 
 Deno.test('legacy profile lifetime (no ledger grant) → 409 already_lifetime for every offer', () => {
@@ -253,48 +299,32 @@ Deno.test('backfilled legacy complet grant with no end → already_lifetime', ()
   eq(err(decideCheckout(s, { level: 'complet', offer: 'monthly' })), [409, 'already_lifetime']);
 });
 
-Deno.test('upgrade_pass: extension-only essentiel time is upgradable (gap 300), half left → pay 150', () => {
-  const end = new Date(NOW.getTime() + 10 * DAY);
-  const s = st({
-    level: 'essentiel', accessUntil: end, source: 'pass',
-    activeBySource: [{ source: 'extension', level: 'essentiel' }],
-    grantsForUpgrade: [{ offer: 'extension', startsAt: new Date(NOW.getTime() - 10 * DAY), endsAt: end }],
-  });
-  eq(decideCheckout(s, { offer: 'upgrade_pass' }), {
-    kind: 'payment',
-    amountCents: 150,
-    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '150' },
-  });
-});
-
-Deno.test('upgrade_pass: no remaining row (only already-ended ones) → nothing_to_upgrade', () => {
-  const s = st({
-    level: 'essentiel', accessUntil: until, source: 'subscription',
-    activeBySource: [{ source: 'monthly', level: 'essentiel' }],
-    grantsForUpgrade: [{ offer: 'extension', startsAt: new Date(NOW.getTime() - 40 * DAY), endsAt: new Date(NOW.getTime() - 10 * DAY) }],
-  });
-  eq(err(decideCheckout(s, { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
-});
-
-Deno.test('upgrade_pass: a queued (future-start) essentiel pass_3m is charged the full gap, plus the current extension pro rata', () => {
-  const curEnd = new Date(NOW.getTime() + 10 * DAY);
-  const s = st({
-    level: 'essentiel', accessUntil: new Date(NOW.getTime() + 100 * DAY), source: 'pass',
-    activeBySource: [{ source: 'pass_exam', level: 'essentiel' }],
-    grantsForUpgrade: [
-      { offer: 'extension', startsAt: new Date(NOW.getTime() - 20 * DAY), endsAt: curEnd },
-      { offer: 'pass_3m', startsAt: curEnd, endsAt: new Date(curEnd.getTime() + 90 * DAY) },
-    ],
-  });
-  const d = decideCheckout(s, { offer: 'upgrade_pass' });
-  if (d.kind !== 'payment') throw new Error(`expected payment, got ${d.kind}`);
-  eq([d.amountCents, d.metadata.credit_cents], [1100, '1100']);
-});
-
-Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → cancel_monthly_at_period_end', () => {
+Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → cancel_monthly_at_period_end, no starts_now (level unknown)', () => {
   const d = decideCheckout(st({ hasOpenStripeSubscription: true }), { level: 'complet', offer: 'pass_3m' });
   if (d.kind !== 'payment') throw new Error(`expected payment, got ${d.kind}`);
   is(d.metadata.cancel_monthly_at_period_end, '1');
+  is('starts_now' in d.metadata, false);
+});
+
+Deno.test('Stripe-only open subscription whose last ledger subscription grant is essentiel → starts_now', () => {
+  const ess = decideCheckout(st({ hasOpenStripeSubscription: true, lastSubscriptionLevel: 'essentiel' }), { offer: 'pass_3m' });
+  if (ess.kind !== 'payment') throw new Error(`expected payment, got ${ess.kind}`);
+  eq([ess.metadata.cancel_monthly_at_period_end, ess.metadata.starts_now], ['1', '1']);
+  const comp = decideCheckout(st({ hasOpenStripeSubscription: true, lastSubscriptionLevel: 'complet' }), { offer: 'pass_3m' });
+  if (comp.kind !== 'payment') throw new Error(`expected payment, got ${comp.kind}`);
+  eq([comp.metadata.cancel_monthly_at_period_end, 'starts_now' in comp.metadata], ['1', false]);
+  // the ledger level alone (no running subscription anywhere) sets nothing
+  const none = decideCheckout(st({ lastSubscriptionLevel: 'essentiel' }), { offer: 'pass_3m' });
+  if (none.kind !== 'payment') throw new Error(`expected payment, got ${none.kind}`);
+  eq(none.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' });
+});
+
+Deno.test('a running complet subscription next to a legacy essentiel one → no starts_now (the complet one is the same level)', () => {
+  const s = st({ level: 'complet', accessUntil: until, source: 'subscription',
+    activeBySource: [{ source: 'legacy', level: 'essentiel' }, { source: 'monthly', level: 'complet' }] });
+  const d = decideCheckout(s, { offer: 'pass_3m' });
+  if (d.kind !== 'payment') throw new Error(`expected payment, got ${d.kind}`);
+  eq([d.metadata.cancel_monthly_at_period_end, 'starts_now' in d.metadata], ['1', false]);
 });
 
 Deno.test('has_subscription is checked before has_pass (active pass + open Stripe subscription)', () => {
