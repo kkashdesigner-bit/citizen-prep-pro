@@ -253,17 +253,30 @@ Deno.test('backfilled legacy complet grant with no end → already_lifetime', ()
   eq(err(decideCheckout(s, { level: 'complet', offer: 'monthly' })), [409, 'already_lifetime']);
 });
 
-Deno.test('upgrade_pass needs a pass_3m / pass_exam row: extension-only → nothing_to_upgrade', () => {
-  const end = new Date(NOW.getTime() + 20 * DAY);
+Deno.test('upgrade_pass: extension-only essentiel time is upgradable (gap 300), half left → pay 150', () => {
+  const end = new Date(NOW.getTime() + 10 * DAY);
   const s = st({
     level: 'essentiel', accessUntil: end, source: 'pass',
     activeBySource: [{ source: 'extension', level: 'essentiel' }],
     grantsForUpgrade: [{ offer: 'extension', startsAt: new Date(NOW.getTime() - 10 * DAY), endsAt: end }],
   });
+  eq(decideCheckout(s, { offer: 'upgrade_pass' }), {
+    kind: 'payment',
+    amountCents: 150,
+    metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'upgrade_pass', credit_cents: '150' },
+  });
+});
+
+Deno.test('upgrade_pass: no remaining row (only already-ended ones) → nothing_to_upgrade', () => {
+  const s = st({
+    level: 'essentiel', accessUntil: until, source: 'subscription',
+    activeBySource: [{ source: 'monthly', level: 'essentiel' }],
+    grantsForUpgrade: [{ offer: 'extension', startsAt: new Date(NOW.getTime() - 40 * DAY), endsAt: new Date(NOW.getTime() - 10 * DAY) }],
+  });
   eq(err(decideCheckout(s, { offer: 'upgrade_pass' })), [409, 'nothing_to_upgrade']);
 });
 
-Deno.test('upgrade_pass: a queued (future-start) essentiel pass_3m is charged the full gap', () => {
+Deno.test('upgrade_pass: a queued (future-start) essentiel pass_3m is charged the full gap, plus the current extension pro rata', () => {
   const curEnd = new Date(NOW.getTime() + 10 * DAY);
   const s = st({
     level: 'essentiel', accessUntil: new Date(NOW.getTime() + 100 * DAY), source: 'pass',
@@ -275,7 +288,7 @@ Deno.test('upgrade_pass: a queued (future-start) essentiel pass_3m is charged th
   });
   const d = decideCheckout(s, { offer: 'upgrade_pass' });
   if (d.kind !== 'payment') throw new Error(`expected payment, got ${d.kind}`);
-  eq([d.amountCents, d.metadata.credit_cents], [1000, '1000']);
+  eq([d.amountCents, d.metadata.credit_cents], [1100, '1100']);
 });
 
 Deno.test('Stripe-only open subscription (empty ledger) + pass_3m → cancel_monthly_at_period_end', () => {

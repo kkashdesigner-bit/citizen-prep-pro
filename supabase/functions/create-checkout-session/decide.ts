@@ -14,6 +14,7 @@ import {
   type PassOffer,
   PRICE_CENTS,
   priceEnvVar,
+  UPGRADE_GAP_CENTS,
 } from '../_shared/pricing.ts';
 
 export type CheckoutOffer = Offer | 'upgrade_pass';
@@ -159,10 +160,14 @@ export function decideCheckout(state: CheckoutState, req: CheckoutRequest): Deci
     }
 
     case 'upgrade_pass': {
-      // Checked before passUpgradeCents, which never returns less than 100. Only
-      // pass_3m / pass_exam rows have a price gap (extension's is 0): extension-only
-      // time is nothing to upgrade, so nobody pays the 1 € minimum for nothing.
-      const hasGap = state.grantsForUpgrade.some((g) => g.offer === 'pass_3m' || g.offer === 'pass_exam');
+      // Checked before passUpgradeCents, which never returns less than 100: there must
+      // be at least one remaining essentiel row whose price gap (complet − essentiel,
+      // from PRICE_CENTS) is positive, so nobody pays the 1 € minimum for nothing.
+      // pass_3m, pass_exam and extension rows all qualify today (1000 / 1500 / 300).
+      const hasGap = state.grantsForUpgrade.some((g) =>
+        Object.hasOwn(UPGRADE_GAP_CENTS, g.offer) && UPGRADE_GAP_CENTS[g.offer] > 0 &&
+        g.endsAt.getTime() > state.now.getTime()
+      );
       if (state.level !== 'essentiel' || !hasGap) {
         return error(409, 'nothing_to_upgrade');
       }

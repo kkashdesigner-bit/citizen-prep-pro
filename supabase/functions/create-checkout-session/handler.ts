@@ -150,7 +150,17 @@ const PRODUCT_NAMES: Record<string, string> = {
   lifetime: 'GoCivique – Accès à vie Complet',
 };
 
-/** Stripe checkout.sessions.create params for a session. */
+/**
+ * Shown next to the required terms-of-service checkbox on every Checkout session:
+ * the buyer asks for immediate access and waives the 14-day withdrawal right.
+ */
+export const CONSENT_MESSAGE =
+  "Je demande l'accès immédiat à mon offre et je reconnais perdre mon droit de rétractation de 14 jours.";
+
+/**
+ * Stripe checkout.sessions.create params for a session. No payment_method_types:
+ * the methods enabled in the Stripe dashboard (card, Apple Pay, Google Pay…) apply.
+ */
 export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
   const line_items = 'priceId' in p.line
     ? [{ price: p.line.priceId, quantity: 1 }]
@@ -165,8 +175,9 @@ export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
     // carries a credit (lifetime) or a pro-rata (upgrade_pass), coupons must not stack.
     allow_promotion_codes: 'priceId' in p.line,
     locale: 'fr',
-    payment_method_types: ['card'],
     metadata: p.metadata,
+    consent_collection: { terms_of_service: 'required' },
+    custom_text: { terms_of_service_acceptance: { message: CONSENT_MESSAGE } },
   };
   if (p.mode === 'payment') {
     return { ...common, mode: 'payment', payment_intent_data: { metadata: p.metadata } };

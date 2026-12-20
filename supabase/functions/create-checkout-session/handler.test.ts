@@ -7,6 +7,7 @@ import {
   type GrantRow,
   ledgerState,
   type SessionParams,
+  CONSENT_MESSAGE,
   stripeSessionBody,
 } from './handler.ts';
 
@@ -301,8 +302,9 @@ Deno.test('stripeSessionBody (subscription): no cancel_at, gocivique_cancel_at i
     cancel_url: RET,
     allow_promotion_codes: true,
     locale: 'fr',
-    payment_method_types: ['card'],
     metadata: md,
+    consent_collection: { terms_of_service: 'required' },
+    custom_text: { terms_of_service_acceptance: { message: CONSENT_MESSAGE } },
     subscription_data: { trial_period_days: 3, metadata: { ...md, gocivique_cancel_at: '1801090800' } },
   });
   const noTrial = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p' }, trialDays: 0, cancelAt: null, metadata: md });
@@ -321,6 +323,22 @@ Deno.test('stripeSessionBody (payment): price or price_data, metadata on session
   // promotion codes only on fixed prices, never on a credited / pro-rata price_data amount
   is(p.allow_promotion_codes, true);
   is(b.allow_promotion_codes, false);
+});
+
+Deno.test('stripeSessionBody: every session kind requires ToS consent with the withdrawal waiver text, and sends no payment_method_types', () => {
+  const md = { supabase_user_id: 'u1', level: 'essentiel', offer: 'monthly' };
+  const kinds: [string, Record<string, unknown>][] = [
+    ['subscription + trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 3, cancelAt: null, metadata: md })],
+    ['subscription, no trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 0, cancelAt: 1801090800, metadata: md })],
+    ['payment, price id', stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'p_p3' }, trialDays: 0, cancelAt: null, metadata: md })],
+    ['payment, price_data', stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 150, name: 'GoCivique – mise à niveau Complet' }, trialDays: 0, cancelAt: null, metadata: md })],
+  ];
+  for (const [name, b] of kinds) {
+    eq(b.consent_collection, { terms_of_service: 'required' }, name);
+    eq(b.custom_text, { terms_of_service_acceptance: { message: "Je demande l'accès immédiat à mon offre et je reconnais perdre mon droit de rétractation de 14 jours." } }, name);
+    is('payment_method_types' in b, false, name);
+    is(JSON.stringify(b).includes('payment_method_types'), false, name);
+  }
 });
 
 // ---- review follow-ups ------------------------------------------------------

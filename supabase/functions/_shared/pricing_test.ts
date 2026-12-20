@@ -7,6 +7,7 @@ import {
   passStart,
   passUpgradeCents,
   PRICE_CENTS,
+  UPGRADE_GAP_CENTS,
   priceEnvVar,
 } from './pricing.ts';
 
@@ -15,7 +16,7 @@ const d = (iso: string) => new Date(iso);
 
 Deno.test('price ladder: each longer option beats repeated monthly, lifetime is the top price', () => {
   const { essentiel: e, complet: c, lifetime } = PRICE_CENTS;
-  eq([e.monthly, e.pass_3m, e.pass_exam, e.extension], [799, 1999, 2999, 999]);
+  eq([e.monthly, e.pass_3m, e.pass_exam, e.extension], [799, 1999, 2999, 699]);
   eq([c.monthly, c.pass_3m, c.pass_exam, c.extension], [1199, 2999, 4499, 999]);
   is(lifetime, 6999);
   is(3 * 799 > 1999, true);
@@ -23,6 +24,24 @@ Deno.test('price ladder: each longer option beats repeated monthly, lifetime is 
   is(6 * 799 > 2999, true);
   is(6 * 1199 > 4499, true);
   for (const level of [e, c]) for (const p of Object.values(level)) is(lifetime > p, true, `lifetime > ${p}`);
+});
+
+Deno.test('price ladder: at each level the extension costs less than the monthly', () => {
+  is(PRICE_CENTS.essentiel.extension < PRICE_CENTS.essentiel.monthly, true, '699 < 799');
+  is(PRICE_CENTS.complet.extension < PRICE_CENTS.complet.monthly, true, '999 < 1199');
+});
+
+Deno.test('upgrade gaps are complet − essentiel for each pass offer', () => {
+  for (const o of ['pass_3m', 'pass_exam', 'extension'] as const) {
+    is(UPGRADE_GAP_CENTS[o], PRICE_CENTS.complet[o] - PRICE_CENTS.essentiel[o], o);
+  }
+  eq(UPGRADE_GAP_CENTS, { pass_3m: 1000, pass_exam: 1500, extension: 300 });
+});
+
+Deno.test('passUpgradeCents: extension-only row with half its time left → 150', () => {
+  const now = d('2027-01-01T00:00:00Z');
+  const row = { offer: 'extension' as const, startsAt: new Date(now.getTime() - 15 * DAY), endsAt: new Date(now.getTime() + 15 * DAY) };
+  is(passUpgradeCents([row], now), 150);
 });
 
 Deno.test('passEnd adds calendar months in UTC and clamps to month end', () => {
@@ -74,7 +93,7 @@ Deno.test('passUpgradeCents prorates the price gap by remaining days, minimum 10
   });
   is(passUpgradeCents([row('pass_3m', 90, 45)], now), 500);
   is(passUpgradeCents([row('pass_exam', 180, 1)], now), 100, 'minimum');
-  is(passUpgradeCents([row('pass_3m', 90, 45), row('extension', 30, 30)], now), 500, 'extension adds 0');
+  is(passUpgradeCents([row('pass_3m', 90, 45), row('extension', 30, 30)], now), 800, 'full extension adds its 300 gap');
   // A queued pass that has not started yet counts in full.
   const future = { offer: 'pass_exam' as const, startsAt: new Date(now.getTime() + 10 * DAY), endsAt: new Date(now.getTime() + 190 * DAY) };
   is(passUpgradeCents([future, row('pass_3m', 90, 45)], now), 2000);

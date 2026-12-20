@@ -7,7 +7,7 @@ export type Offer = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetim
 export type PassOffer = 'pass_3m' | 'pass_exam' | 'extension';
 
 export const PRICE_CENTS = {
-  essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 999 },
+  essentiel: { monthly: 799, pass_3m: 1999, pass_exam: 2999, extension: 699 },
   complet: { monthly: 1199, pass_3m: 2999, pass_exam: 4499, extension: 999 },
   lifetime: 6999, // complet only
 } as const;
@@ -89,11 +89,12 @@ export function examCancelAt(examDate: string | null, now: Date): number | null 
   return t / 1000;
 }
 
-const UPGRADE_GAP: Record<PassOffer, number> = {
-  pass_3m: PRICE_CENTS.complet.pass_3m - PRICE_CENTS.essentiel.pass_3m, // 1000
-  pass_exam: PRICE_CENTS.complet.pass_exam - PRICE_CENTS.essentiel.pass_exam, // 1500
-  extension: PRICE_CENTS.complet.extension - PRICE_CENTS.essentiel.extension, // 0
-};
+/** Upgrade price gap per pass offer, derived from PRICE_CENTS: complet − essentiel (pass_3m 1000, pass_exam 1500, extension 300). */
+export const UPGRADE_GAP_CENTS: Readonly<Record<PassOffer, number>> = Object.freeze({
+  pass_3m: PRICE_CENTS.complet.pass_3m - PRICE_CENTS.essentiel.pass_3m,
+  pass_exam: PRICE_CENTS.complet.pass_exam - PRICE_CENTS.essentiel.pass_exam,
+  extension: PRICE_CENTS.complet.extension - PRICE_CENTS.essentiel.extension,
+});
 
 const DAY_MS = 86_400_000;
 
@@ -110,14 +111,14 @@ export function passUpgradeCents(
 ): number {
   let sum = 0;
   for (const r of remaining) {
-    if (!Object.hasOwn(UPGRADE_GAP, r.offer)) throw new Error(`passUpgradeCents: unknown offer '${r.offer}'`);
+    if (!Object.hasOwn(UPGRADE_GAP_CENTS, r.offer)) throw new Error(`passUpgradeCents: unknown offer '${r.offer}'`);
     const start = r.startsAt?.getTime?.(), end = r.endsAt?.getTime?.();
     if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('passUpgradeCents: invalid date');
     const totalDays = (end - start) / DAY_MS;
     if (totalDays <= 0) continue;
     const daysLeft = (end - Math.max(now.getTime(), start)) / DAY_MS;
     const fraction = Math.min(1, Math.max(0, daysLeft / totalDays));
-    sum += UPGRADE_GAP[r.offer] * fraction;
+    sum += UPGRADE_GAP_CENTS[r.offer] * fraction;
   }
   return Math.max(100, Math.round(sum));
 }
