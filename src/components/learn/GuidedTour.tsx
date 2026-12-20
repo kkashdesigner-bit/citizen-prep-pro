@@ -1,14 +1,16 @@
 import { useState, useEffect, useCallback, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle, X, Map, ArrowRight, ArrowLeft } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 
-type Step = { target: string; title: string; body: string };
+/** `bodyKey` (i18n) wins over the French `body` when set. */
+type Step = { target: string; title: string; body: string; bodyKey?: string };
 
 const STEPS: Step[] = [
   { target: 'today', title: 'Votre plan du jour', body: "Trois actions quotidiennes : la question du jour, votre prochaine leçon et vos erreurs à corriger. Terminez-les chaque jour pour progresser." },
   { target: 'parcours', title: 'Suivez votre parcours', body: "Le cœur de l'app : avancez classe par classe (1→100) avec des leçons courtes et des quiz. Reprenez ici où vous en êtes." },
   { target: 'revision', title: 'Révisez vos erreurs', body: "La révision ciblée vous redonne les questions que vous avez ratées — le moyen le plus rapide d'élever votre score." },
-  { target: 'categories', title: 'Ciblez vos points faibles', body: "L'entraînement par thème (Premium) vous fait progresser là où vous en avez le plus besoin." },
+  { target: 'categories', title: 'Ciblez vos points faibles', body: '', bodyKey: 'tour.categories.body' },
   { target: 'exam', title: 'Passez un examen blanc', body: "Testez-vous en conditions réelles : 40 questions, 45 minutes, seuil de réussite à 80%." },
 ];
 
@@ -23,6 +25,7 @@ const BLUE = '#0055A4';
  * Rendered through a portal to <body> so it sits above framer-motion transforms.
  */
 export default function GuidedTour() {
+  const { t } = useLanguage();
   const [phase, setPhase] = useState<'idle' | 'welcome' | 'running'>('idle');
   const [idx, setIdx] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -117,7 +120,7 @@ export default function GuidedTour() {
                 <button onClick={() => close(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, background: '#F1F5F9', color: '#475569', border: 'none', borderRadius: 8, padding: '6px 11px', cursor: 'pointer' }}>Passer <X size={13} /></button>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15.5, color: '#1A1A1A' }}>{STEPS[idx].title}</div>
-              <p style={{ fontSize: 13.5, color: '#5B6573', margin: '4px 0 12px', lineHeight: 1.6 }}>{STEPS[idx].body}</p>
+              <p style={{ fontSize: 13.5, color: '#5B6573', margin: '4px 0 12px', lineHeight: 1.6 }}>{STEPS[idx].bodyKey ? t(STEPS[idx].bodyKey!) : STEPS[idx].body}</p>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 {idx > 0 && (
                   <button onClick={prev} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, padding: '9px 16px', background: '#fff', border: '1px solid #CBD5E1', color: '#1A1A1A', borderRadius: 12, fontWeight: 600, cursor: 'pointer' }}><ArrowLeft size={15} /> Précédent</button>

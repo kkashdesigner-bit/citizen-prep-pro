@@ -28,10 +28,10 @@ interface Props {
 }
 
 export default function TranslateButton({ questionId, onTranslated, allowFree = false }: Props) {
-  const { isPremium } = useSubscription();
+  const { isPremium, isEssentielOrAbove } = useSubscription();
   const canTranslate = isPremium || allowFree;
   const { user } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
   const [showPopup, setShowPopup] = useState(false);
   const [shown, setShown] = useState(false);
@@ -130,6 +130,14 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
       return;
     }
 
+    // A legacy Essentiel holder adds translation from Settings (3-month
+    // Complet pass), not through a second monthly checkout.
+    if (isEssentielOrAbove) {
+      setShowPopup(false);
+      navigate('/settings?tab=billing');
+      return;
+    }
+
     setIsProcessing(true);
     if ((await checkout({ level: 'complet', offer: 'monthly' }, { id: user.id, email: user.email })) !== 'leaving') {
       setIsProcessing(false);
@@ -157,7 +165,7 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
           {shown ? "Masquer la traduction" : "Traduire"}
           {!canTranslate && (
             <span className="ml-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-600">
-              Premium
+              {t('plan.complet')}
             </span>
           )}
         </Button>
@@ -206,7 +214,7 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
             <div className="space-y-3 mb-4">
               {[
                 { icon: Globe, text: "Traduction instantanée de toutes les questions" },
-                { icon: Crown, text: "Accès à toutes les fonctionnalités Premium" },
+                { icon: Crown, text: t('translate.completFeatures') },
               ].map(({ icon: Icon, text }, i) => (
                 <div key={i} className="flex items-center gap-3">
                   <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#0055A4]/10 flex items-center justify-center">
@@ -238,7 +246,7 @@ export default function TranslateButton({ questionId, onTranslated, allowFree = 
               ) : (
                 <>
                   <Crown className="w-5 h-5 text-amber-300" />
-                  Passer au forfait Premium
+                  {t('translate.upgradeCta')}
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}

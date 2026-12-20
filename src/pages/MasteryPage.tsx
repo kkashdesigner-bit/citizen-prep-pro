@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Crown, Lock, Zap, TrendingUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useSubscription } from '@/hooks/useSubscription';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import LearnSidebar from '@/components/learn/LearnSidebar';
 import AppHeader from '@/components/AppHeader';
@@ -67,6 +68,7 @@ function getMasteryLabel(pct: number): { label: string; color: string } {
 export default function MasteryPage() {
   const navigate = useNavigate();
   const { isPremium } = useSubscription();
+  const { t } = useLanguage();
   const { domainMastery, loading } = useDashboardStats();
   const [showGate, setShowGate] = useState(false);
 
@@ -96,8 +98,8 @@ export default function MasteryPage() {
             <div className="rounded-xl border border-amber-200 bg-amber-50 flex items-center gap-3 px-4 py-3">
               <Crown className="h-5 w-5 text-amber-500 flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-amber-800">Fonctionnalité Premium</p>
-                <p className="text-xs text-amber-700">La maîtrise par catégorie est disponible avec l'abonnement Premium.</p>
+                <p className="text-sm font-semibold text-amber-800">{t('complet.featureTitle')}</p>
+                <p className="text-xs text-amber-700">{t('mastery.completOnly')}</p>
               </div>
               <Button size="sm" className="flex-shrink-0 bg-amber-500 hover:bg-amber-600 text-white rounded-lg" onClick={() => setShowGate(true)}>
                 Débloquer

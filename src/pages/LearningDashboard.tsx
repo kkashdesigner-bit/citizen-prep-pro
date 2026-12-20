@@ -24,7 +24,7 @@ import { Target, X, Check, Sparkles, ChevronRight } from 'lucide-react';
 import type { GoalType } from '@/hooks/useUserProfile';
 
 export default function LearningDashboard() {
-  const { tier, isPremium, isStandardOrAbove, isLifetime, loading: tierLoading } = useSubscription();
+  const { tier, level, isPremium, isLifetime, loading: tierLoading } = useSubscription();
   const navigate = useNavigate();
   const { profile: userProfile, loading: profileLoading, saveProfile } = useUserProfile();
   const stats = useDashboardStats();
@@ -140,9 +140,9 @@ export default function LearningDashboard() {
             stats={stats}
             firstName={firstName}
             avatarUrl={displayAvatar}
+            accessLevel={level}
             isPremium={isPremium}
             isLifetime={isLifetime}
-            isStandardOrAbove={isStandardOrAbove}
             goalLabel={personaGoalLabel}
             onGoalClick={() => setShowGoalModal(true)}
           />

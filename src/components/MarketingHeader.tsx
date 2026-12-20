@@ -18,11 +18,12 @@ import { useEffect, useState } from 'react';
 import Logo from '@/components/Logo';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { SETTINGS_BILLING_PATH } from '@/lib/settingsTabs';
+import { levelLabel } from '@/lib/subscriptionTiers';
 
 export default function MarketingHeader() {
     const { language, setLanguage, t } = useLanguage();
     const { user, displayName, avatarUrl, signOut } = useAuth();
-    const { isStandardOrAbove, isPremium } = useSubscription();
+    const { level, isLifetime, isComplet, isEssentielOrAbove } = useSubscription();
     const { profile: userProfile } = useUserProfile();
     const navigate = useNavigate();
     const location = useLocation();
@@ -65,10 +66,10 @@ export default function MarketingHeader() {
         ? displayName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2)
         : user?.email?.slice(0, 2).toUpperCase() || '??';
 
-    const tierBadge = isPremium
-        ? { label: 'Premium', icon: <Crown className="h-3 w-3" />, color: 'bg-amber-100 text-amber-700 border-amber-200' }
-        : isStandardOrAbove
-            ? { label: 'Standard', icon: <Sparkles className="h-3 w-3" />, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' }
+    const tierBadge = isComplet
+        ? { label: levelLabel(t, level, isLifetime), icon: <Crown className="h-3 w-3" />, color: 'bg-amber-100 text-amber-700 border-amber-200' }
+        : isEssentielOrAbove
+            ? { label: levelLabel(t, level), icon: <Sparkles className="h-3 w-3" />, color: 'bg-[#f04e42]/10 text-[#f04e42] border-[#f04e42]/20' }
             : null;
 
     const goalLabel = userProfile?.goal_type ? GOAL_LABELS[userProfile.goal_type] : null;

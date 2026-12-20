@@ -23,57 +23,55 @@ interface TierContextContent {
   allowed: string[];
   blocked: string[];
   upgradeLabel: string;
-  upgradeTier: 'standard' | 'premium';
 }
 
-/** i18n keys per tier and context. Items reuse the shared pricing keys. */
-const CONTENT_KEYS: Record<'free' | 'standard', Record<TierContext, { allowed: string[]; blocked: string[]; upgrade: string; upgradeTier: 'standard' | 'premium' }>> = {
+/**
+ * i18n keys per access and context. Items reuse the shared pricing keys.
+ * Only Complet is sold: every "not included" line names Complet, and the CTA
+ * always says "Passer à Complet" (never Essentiel). A free user's CTA opens
+ * the paywall; a legacy Essentiel user's opens the offers (TierMismatchPopup).
+ */
+const UPGRADE_KEY = 'tierinfo.upgrade.complet';
+const CONTENT_KEYS: Record<'free' | 'standard', Record<TierContext, { allowed: string[]; blocked: string[] }>> = {
   free: {
     parcours: {
       allowed: ['tier.free.parcoursAllowed', 'pricing.feat.exam1', 'tierinfo.demoUnlimited'],
-      blocked: ['tier.free.parcoursBlocked', 'pricing.feat.catTraining', 'pricing.feat.translation'],
-      upgrade: 'tierinfo.upgrade.parcours', upgradeTier: 'standard',
+      blocked: ['tier.free.parcoursBlocked', 'tierinfo.unlimitedComplet', 'tierinfo.catComplet', 'tierinfo.translationComplet'],
     },
     exams: {
       allowed: ['pricing.feat.exam1', 'tierinfo.demoUnlimited', 'tierinfo.detailedResults'],
-      blocked: ['tierinfo.unlimitedStandard', 'tierinfo.catPremium'],
-      upgrade: 'quiz.gate.feature.exam_limit', upgradeTier: 'standard',
+      blocked: ['tierinfo.unlimitedComplet', 'tierinfo.catComplet', 'tierinfo.translationComplet'],
     },
     courses: {
       allowed: ['tier.free.coursesAllowed', 'tierinfo.flashQuiz', 'gate.free.sequential'],
-      blocked: ['tier.free.coursesBlocked', 'tierinfo.freeNavPremium', 'tierinfo.translationPremium'],
-      upgrade: 'tierinfo.upgrade.courses', upgradeTier: 'standard',
+      blocked: ['tier.free.coursesBlocked', 'tierinfo.freeNavComplet', 'tierinfo.translationComplet'],
     },
   },
   standard: {
     parcours: {
       allowed: ['settings.feat.fullPath', 'pricing.feat.unlimited', 'pricing.feat.training', 'pricing.feat.progress'],
-      blocked: ['tierinfo.freeNavPremium', 'tierinfo.translationPremium', 'tierinfo.catPremium'],
-      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+      blocked: ['tierinfo.freeNavComplet', 'tierinfo.translationComplet', 'tierinfo.catComplet'],
     },
     exams: {
       allowed: ['pricing.feat.unlimited', 'tierinfo.detailedResults', 'pricing.feat.progress'],
-      blocked: ['tierinfo.catPremium', 'tierinfo.translationPremium'],
-      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+      blocked: ['tierinfo.catComplet', 'tierinfo.translationComplet'],
     },
     courses: {
       allowed: ['tierinfo.allCourses', 'tierinfo.flashQuiz', 'gate.free.sequential', 'pricing.feat.lessons'],
-      blocked: ['tierinfo.freeNavPremium', 'tierinfo.translationPremium', 'tierinfo.catPremium'],
-      upgrade: 'tierinfo.upgrade.premium', upgradeTier: 'premium',
+      blocked: ['tierinfo.freeNavComplet', 'tierinfo.translationComplet', 'tierinfo.catComplet'],
     },
   },
 };
 
 function getContent(tier: SubscriptionTier, context: TierContext, t: (key: string) => string): TierContextContent | null {
-  if (tier === 'premium' || tier === 'lifetime') return null; // Premium & lifetime see nothing
+  if (tier === 'premium' || tier === 'lifetime') return null; // Complet (incl. lifetime) sees nothing
   const keys = CONTENT_KEYS[tier][context];
   return {
     title: t(`tierinfo.title.${tier}`),
     subtitle: t(`tierinfo.sub.${tier}.${context}`),
     allowed: keys.allowed.map(t),
     blocked: keys.blocked.map(t),
-    upgradeLabel: t(keys.upgrade),
-    upgradeTier: keys.upgradeTier,
+    upgradeLabel: t(UPGRADE_KEY),
   };
 }
 

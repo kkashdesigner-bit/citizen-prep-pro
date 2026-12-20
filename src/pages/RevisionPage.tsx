@@ -84,8 +84,8 @@ export default function RevisionPage() {
             <div className="rounded-xl border border-amber-200 bg-amber-50 flex items-center gap-3 px-4 py-3">
               <Crown className="h-5 w-5 text-amber-500 flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-amber-800">Fonctionnalité Premium</p>
-                <p className="text-xs text-amber-700">La révision ciblée par thème est disponible avec l'abonnement Premium.</p>
+                <p className="text-sm font-semibold text-amber-800">{t('complet.featureTitle')}</p>
+                <p className="text-xs text-amber-700">{t('revision.completOnly')}</p>
               </div>
               <Button size="sm" className="flex-shrink-0 bg-amber-500 hover:bg-amber-600 text-white rounded-lg" onClick={() => setShowGate(true)}>
                 Débloquer

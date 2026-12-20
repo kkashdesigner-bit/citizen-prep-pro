@@ -6,14 +6,17 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { calculateReadiness, EXAM_WEIGHTS, type ThemeScore } from '@/lib/exam-prediction';
 import { useNextAction } from '@/hooks/useNextAction';
 import type { DashboardStats } from '@/hooks/useDashboardStats';
+import type { AccessLevel } from '@/hooks/useSubscription';
+import { levelLabel } from '@/lib/subscriptionTiers';
 
 interface DashboardHeroProps {
   stats: DashboardStats;
   firstName: string;
   avatarUrl: string | null;
+  /** The user's access level (pricing v2); the badge reads it via levelLabel. */
+  accessLevel: AccessLevel;
   isPremium: boolean;
   isLifetime: boolean;
-  isStandardOrAbove: boolean;
   goalLabel: string;
   onGoalClick: () => void;
 }
@@ -45,7 +48,7 @@ const DB_TO_THEME: Record<string, string> = {
 };
 
 export default function DashboardHero({
-  stats, firstName, avatarUrl, isPremium, isLifetime, isStandardOrAbove, goalLabel, onGoalClick,
+  stats, firstName, avatarUrl, accessLevel, isPremium, isLifetime, goalLabel, onGoalClick,
 }: DashboardHeroProps) {
   const { t } = useLanguage();
   const navigate = useNavigate();
@@ -157,7 +160,7 @@ export default function DashboardHero({
           >
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-white/12 border border-white/20 backdrop-blur-md">
               {isLifetime ? <Sparkles className="h-3.5 w-3.5 text-violet-200" /> : isPremium ? <Crown className="h-3.5 w-3.5 text-amber-300" /> : <Sparkles className="h-3.5 w-3.5 text-white/70" />}
-              {isLifetime ? t('dashboard.tier.lifetime') : isPremium ? t('dashboard.tier.premium') : isStandardOrAbove ? t('dashboard.tier.standard') : t('dashboard.tier.free')}
+              {levelLabel(t, accessLevel, isLifetime)}
             </span>
             <button
               onClick={onGoalClick}

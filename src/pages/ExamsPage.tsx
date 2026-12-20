@@ -7,6 +7,7 @@ import {
   Zap, Crown, Lock, Star,
 } from 'lucide-react';
 import { useSubscription } from '@/hooks/useSubscription';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useUserProfile, GoalType, GOAL_TO_LEVEL, GOAL_LABELS } from '@/hooks/useUserProfile';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import SubscriptionGate from '@/components/SubscriptionGate';
@@ -101,6 +102,7 @@ const LEVEL_DESCRIPTIONS: Record<string, { tagline: string; detail: string }> = 
 export default function ExamsPage() {
   const navigate = useNavigate();
   const { tier, isStandardOrAbove, isPremium } = useSubscription();
+  const { t } = useLanguage();
   const { profile } = useUserProfile();
   const { examHistory, successRate, examsToday, domainMastery } = useDashboardStats();
   const [showGate, setShowGate] = useState(false);
@@ -285,7 +287,7 @@ export default function ExamsPage() {
               </motion.div>
             )}
 
-            {/* ── Mode Difficile (Premium) ── */}
+            {/* ── Mode Difficile (Complet) ── */}
             <motion.div variants={fadeUp} className="rounded-2xl border border-[#EF4444]/20 bg-[#EF4444]/5 p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
               <div className="flex items-center justify-between mb-1">
                 <h3 className="text-sm font-bold text-[var(--dash-text)] flex items-center gap-2">
@@ -293,7 +295,7 @@ export default function ExamsPage() {
                 </h3>
                 {!isPremium && (
                   <span className="text-[10px] font-bold bg-amber-500/15 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <Crown className="h-3 w-3" /> Premium
+                    <Crown className="h-3 w-3" /> {t('plan.complet')}
                   </span>
                 )}
               </div>
@@ -322,7 +324,7 @@ export default function ExamsPage() {
                   Entraînement par niveau d'examen
                 </h3>
                 {!isStandardOrAbove && (
-                  <span className="text-[10px] font-bold bg-[#0055A4]/10 text-[#0055A4] px-2 py-0.5 rounded-full">Standard+</span>
+                  <span className="text-[10px] font-bold bg-[#0055A4]/10 text-[#0055A4] px-2 py-0.5 rounded-full">{t('plan.complet')}</span>
                 )}
               </div>
               <p className="text-xs text-[var(--dash-text-muted)] mb-3">
@@ -390,7 +392,7 @@ export default function ExamsPage() {
                 </h3>
                 {!isPremium && (
                   <span className="text-[10px] font-bold bg-amber-500/15 text-amber-600 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <Crown className="h-3 w-3" /> Premium
+                    <Crown className="h-3 w-3" /> {t('plan.complet')}
                   </span>
                 )}
               </div>

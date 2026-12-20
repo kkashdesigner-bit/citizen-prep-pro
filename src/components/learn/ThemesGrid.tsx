@@ -70,7 +70,7 @@ export default function ThemesGrid({ domainMastery, isPremium, onPractice }: The
                 <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/25 to-transparent" />
                 {!isPremium && (
                   <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 bg-white/85 backdrop-blur-sm text-[#0055A4] text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow">
-                    <Lock className="h-2.5 w-2.5" /> Premium
+                    <Lock className="h-2.5 w-2.5" /> {t('plan.complet')}
                   </span>
                 )}
                 {/* Floating icon chip */}
