@@ -73,24 +73,30 @@ export async function getAuthedUser(req: Request, supabase: SupabaseClient) {
 
 export interface RateResult { allowed: boolean; retryAfter: number }
 
-/** Fixed-window rate limit backed by public.consume_rate_limit (fails open on errors). */
+/**
+ * Fixed-window rate limit backed by public.consume_rate_limit.
+ * On a database error it fails open by default; pass { failClosed: true } for
+ * endpoints that must not run unlimited (e.g. checkout).
+ */
 export async function rateLimit(
   supabase: SupabaseClient,
   key: string,
   max: number,
   windowSeconds: number,
+  opts: { failClosed?: boolean } = {},
 ): Promise<RateResult> {
+  const onError: RateResult = opts.failClosed ? { allowed: false, retryAfter: 60 } : { allowed: true, retryAfter: 0 };
   try {
     const { data, error } = await supabase.rpc('consume_rate_limit', {
       p_key: key.slice(0, 200),
       p_max: max,
       p_window_seconds: windowSeconds,
     });
-    if (error || !data) return { allowed: true, retryAfter: 0 };
+    if (error || !data) return onError;
     const d = data as { allowed?: boolean; retry_after_seconds?: number };
     return { allowed: !!d.allowed, retryAfter: d.retry_after_seconds ?? 0 };
   } catch {
-    return { allowed: true, retryAfter: 0 };
+    return onError;
   }
 }
 
