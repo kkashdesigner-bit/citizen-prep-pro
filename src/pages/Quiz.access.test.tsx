@@ -7,6 +7,8 @@ const useQuizMock = vi.fn();
 let mockTier: 'free' | 'standard' | 'premium' | 'lifetime' = 'free';
 let mockParcours: any;
 let mockExamHistory: any[] = [];
+let rpcReplies: Record<string, { data: any; error: any }> = {};
+const rpcCalls: string[] = [];
 
 vi.mock('@/hooks/useQuiz', () => ({ useQuiz: (opts: any) => useQuizMock(opts) }));
 vi.mock('@/hooks/useSubscription', () => ({
@@ -31,7 +33,12 @@ vi.mock('@/integrations/supabase/client', () => {
     eq: () => chain,
     maybeSingle: async () => ({ data: { exam_history: mockExamHistory } }),
   };
-  return { supabase: { from: () => chain } };
+  return {
+    supabase: {
+      from: () => chain,
+      rpc: async (fn: string) => { rpcCalls.push(fn); return rpcReplies[fn] ?? { data: null, error: { code: 'PGRST202' } }; },
+    },
+  };
 });
 vi.mock('@/components/SEOHead', () => ({ default: () => null }));
 vi.mock('@/components/SubscriptionGate', () => ({
@@ -166,5 +173,41 @@ describe('Quiz access is decided before anything loads', () => {
     renderAt('/quiz?mode=training');
     fireEvent.click(await screen.findByText('close-gate'));
     expect(await screen.findByText('LEARN PAGE')).toBeInTheDocument();
+  });
+
+});
+
+describe('Quiz daily exam limit from the server', () => {
+  beforeEach(() => {
+    useQuizMock.mockReset();
+    mockParcours = { classes, progress: {}, ready: true, loading: false, updateProgress: vi.fn() };
+    mockExamHistory = [];
+    rpcReplies = {};
+    rpcCalls.length = 0;
+    mockTier = 'free';
+  });
+
+  it('can_start_exam false → gate before any question loads (even with no local history)', async () => {
+    useQuizMock.mockReturnValue({ questions: [], loading: true, saveAnswer: vi.fn() });
+    rpcReplies.can_start_exam = { data: false, error: null };
+    renderAt('/quiz?mode=exam');
+    expect(await screen.findByTestId('gate')).toHaveTextContent('exam_limit');
+    expect(neverFetched()).toBe(true);
+  });
+
+  it('start_exam answers daily_exam_limit → gate', async () => {
+    useQuizMock.mockReturnValue({ questions: [{ id: 1, question_text: 'Q', option_a: 'a', option_b: 'b', option_c: 'c', option_d: 'd', correct_answer: 'A', category: 'Rights and duties' }], loading: false, saveAnswer: vi.fn() });
+    rpcReplies.can_start_exam = { data: true, error: null };
+    rpcReplies.start_exam = { data: null, error: { code: 'P0001', message: 'daily_exam_limit' } };
+    renderAt('/quiz?mode=exam');
+    expect(await screen.findByTestId('gate')).toHaveTextContent('exam_limit');
+    expect(rpcCalls).toContain('start_exam');
+  });
+
+  it('RPCs missing → falls back to the local count (first exam allowed)', async () => {
+    useQuizMock.mockReturnValue({ questions: [], loading: true, saveAnswer: vi.fn() });
+    renderAt('/quiz?mode=exam');
+    await waitFor(() => expect(lastQuizCall().enabled).toBe(true));
+    expect(screen.queryByTestId('gate')).toBeNull();
   });
 });

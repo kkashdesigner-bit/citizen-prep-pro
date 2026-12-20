@@ -12,6 +12,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { ExamLevel, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
 import { decideQuizAccess, type QuizAccess } from '@/lib/quizAccess';
+import { canStartExam, startExam } from '@/lib/examLimit';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
@@ -101,6 +102,14 @@ export default function Quiz() {
     }
     let cancelled = false;
     const fetchExams = async () => {
+      // Server-side daily limit first; the local exam_history count is the
+      // compatibility fallback for older backends (or on failure).
+      const allowedByServer = await canStartExam();
+      if (cancelled) return;
+      if (allowedByServer !== null) {
+        setExamsTakenToday(allowedByServer ? 0 : 1);
+        return;
+      }
       const { data, error } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
       if (cancelled) return;
       if (error) console.error('exam_history fetch failed', error);
@@ -112,11 +121,15 @@ export default function Quiz() {
     return () => { cancelled = true; };
   }, [user]);
 
+  // start_exam refused the exam (daily_exam_limit) → treated like the gate.
+  const [serverExamLimit, setServerExamLimit] = useState(false);
+
   // --- Access decision (lib/quizAccess) ---
   // Decided BEFORE any question is fetched; when denied, only the gate renders.
   const needsParcours = !!classIdParam && tier !== 'premium' && tier !== 'lifetime';
-  const access: QuizAccess | null =
-    authLoading || tierLoading || profileLoading || examsTakenToday === null || (needsParcours && !parcoursReady)
+  const access: QuizAccess | null = serverExamLimit
+    ? { status: 'denied', requiredTier: 'standard', context: 'exam_limit' }
+    : authLoading || tierLoading || profileLoading || examsTakenToday === null || (needsParcours && !parcoursReady)
       ? null
       : decideQuizAccess({
           tier,
@@ -162,6 +175,15 @@ export default function Quiz() {
     adaptive: adaptiveParam,
     enabled: access?.status === 'allowed',
   });
+
+  // Register a mock exam with the server once its questions are loaded.
+  const examStartedRef = useRef(false);
+  useEffect(() => {
+    if (examStartedRef.current || !user || rawMode !== 'exam' || isRetake) return;
+    if (access?.status !== 'allowed' || loading || questions.length === 0) return;
+    examStartedRef.current = true;
+    startExam('exam').then((r) => { if (r === 'limit') setServerExamLimit(true); });
+  }, [user, rawMode, isRetake, access?.status, loading, questions.length]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});

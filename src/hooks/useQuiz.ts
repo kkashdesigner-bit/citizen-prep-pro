@@ -190,7 +190,9 @@ export function useQuiz({
             retakeQuestions = [...retakeQuestions, ...csvMatches];
           }
 
-          if (dbIds.length > 0) {
+          // Signed-out visitors only ever retake the bundled demo questions:
+          // never read questions (with answers) from the database for them.
+          if (dbIds.length > 0 && user) {
             const { data: dbRows } = await supabase
               .from('questions')
               .select('*')
