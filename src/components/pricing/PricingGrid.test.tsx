@@ -139,7 +139,7 @@ describe('PricingGrid: plan recommended from the exam date', () => {
   afterEach(() => { vi.useRealTimers(); });
 
   const highlighted = () => ['monthly', 'pass_3m', 'lifetime'].filter((o) =>
-    String(screen.getByTestId(`plan-${o}`).className).includes('border-2'));
+    screen.getByTestId(`plan-${o}`).getAttribute('data-highlighted') === 'true');
 
   it('6 weeks away → the 3-month card is recommended, with the exam date', () => {
     render(<PricingGrid onSelect={() => {}} examDate="2027-02-21" />);

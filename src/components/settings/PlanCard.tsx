@@ -55,7 +55,7 @@ export interface PlanCardProps {
   trialEnd?: string | null;
 }
 
-const BTN = 'flex-1 font-bold rounded-xl h-11 transition-all gap-2';
+const BTN = 'w-full font-bold rounded-xl h-11 transition-all gap-2';
 
 export default function PlanCard({
   level, kind, examDate, cancelPending, periodEnd, billingLoading, onManage, onCancel,
@@ -149,9 +149,9 @@ export default function PlanCard({
         <ConsentNotice className="mt-6 text-[var(--dash-text-muted)]" />
       )}
 
-      <div className={`${monthly ? 'mt-3' : 'mt-6'} flex flex-col sm:flex-row sm:flex-wrap gap-3`}>
+      <div className={`${monthly ? 'mt-3' : 'mt-6'} grid grid-cols-1 sm:grid-cols-2 items-start gap-3`}>
         {kind === 'lifetime' && (
-          <p className="text-sm text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeNote')}</p>
+          <p className="text-sm text-[var(--dash-text-muted)] sm:col-span-2">{t('settings.plan.lifetimeNote')}</p>
         )}
 
         {addTranslation && (
@@ -171,7 +171,7 @@ export default function PlanCard({
               {t('settings.plan.buyLifetime').replace('{price}', lifetimePrice)}
             </Button>
             {monthly && (
-              <p className="text-xs text-[var(--dash-text-muted)] sm:max-w-[18rem]">{t('settings.plan.lifetimeStopsMonthly')}</p>
+              <p className="text-xs text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeStopsMonthly')}</p>
             )}
           </div>
         )}

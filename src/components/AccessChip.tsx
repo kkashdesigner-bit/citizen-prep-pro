@@ -57,7 +57,8 @@ export default function AccessChip({
 
   if (loading || level === 'free') return null;
 
-  const pill = 'inline-flex flex-wrap items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold';
+  // rounded-2xl rather than a full pill: the warning chip wraps to two lines on narrow screens.
+  const pill = 'inline-flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-semibold';
 
   if (isLifetime || kind === 'lifetime') {
     return (

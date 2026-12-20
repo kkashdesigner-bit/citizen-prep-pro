@@ -85,21 +85,24 @@ export default function PricingGrid({
 
       <ConsentNotice className="text-center text-slate-500" />
 
-      <div className={cn('grid gap-4 pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3')}>
+      <div className={cn('grid gap-4', fromExam ? 'pt-5' : 'pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3')}>
         {CARDS.map(({ offer, title, line }) => {
           const highlighted = offer === highlight;
           return (
             <Card
               key={offer}
               data-testid={`plan-${offer}`}
+              data-highlighted={highlighted ? 'true' : undefined}
               className={cn(
-                'relative flex flex-col rounded-2xl bg-white p-5 text-slate-900 shadow-sm',
-                highlighted ? 'border-2 border-[#0055A4] shadow-[0_10px_30px_-12px_rgba(0,85,164,0.45)]' : 'border-slate-200',
+                'relative flex flex-col rounded-2xl border-2 bg-white p-5 text-slate-900 shadow-sm',
+                highlighted ? 'border-[#0055A4] shadow-[0_10px_30px_-12px_rgba(0,85,164,0.45)]' : 'border-slate-200',
+                // A two-line exam badge sits on the top border: leave room under it.
+                highlighted && fromExam && 'pt-8',
               )}
             >
               {highlighted && (
                 <Badge className={cn(
-                  'absolute -top-3 left-1/2 -translate-x-1/2 border-0 bg-[#0055A4] text-white hover:bg-[#0055A4]',
+                  'absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 border-0 bg-[#0055A4] text-white hover:bg-[#0055A4]',
                   fromExam ? 'w-max max-w-[calc(100%-1.5rem)] justify-center text-center leading-tight' : 'whitespace-nowrap',
                 )}>
                   {badgeText}
