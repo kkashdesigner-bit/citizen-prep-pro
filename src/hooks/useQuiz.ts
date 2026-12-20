@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useUserProfile, GOAL_TO_LEVEL } from '@/hooks/useUserProfile';
 import { Question, ExamLevel, LANGUAGE_TO_DB, DB_CATEGORIES, getCorrectAnswerText } from '@/lib/types';
+import { demoQuestionCount, DEMO_QUESTIONS_PER_EXAM } from '@/lib/demoQuestions';
 import { calculateNextReview, getQualityFromResult, type SRSCard } from '@/lib/spaced-repetition';
 
 function shuffle<T>(arr: T[]): T[] {
@@ -46,7 +47,6 @@ export interface UseQuizOptions {
   enabled?: boolean;
 }
 
-const DEMO_QUESTIONS_PER_EXAM = 20;
 
 /** Map UI language codes to TSV filenames in /public/ (converted from XLSX;
  * the 'xlsx' package was removed — high-severity vulnerability, no fix available) */
@@ -322,7 +322,7 @@ export function useQuiz({
         if (mode === 'demo') {
           const dbLang = LANGUAGE_TO_DB[language] || 'fr';
           const allDemo = await fetchDemoQuestionsFromCSV(dbLang);
-          const picked = shuffle(allDemo).slice(0, DEMO_QUESTIONS_PER_EXAM);
+          const picked = shuffle(allDemo).slice(0, demoQuestionCount({ isMiniQuiz, questionLimit }));
           setQuestions(picked);
           setLoading(false);
           return;
