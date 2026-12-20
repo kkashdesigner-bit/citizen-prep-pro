@@ -9,6 +9,7 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { setPendingCheckout, startCheckout } from '@/lib/checkout';
+import { PLANS, type PlanKey } from '@/lib/plans';
 import { toast } from 'sonner';
 
 /** Which blocked feature opened the gate — drives a benefit-specific pitch. */
@@ -29,25 +30,11 @@ interface SubscriptionGateProps {
   context?: GateContext;
 }
 
-const plans = {
-  standard: {
-    name: 'Standard', icon: <Sparkles className="w-4 h-4" />, price: '6,99', period: '/mois',
-    periodLabel: 'Facturé mensuellement · 3 jours gratuits', color: '#0055A4', cta: 'Essayer gratuitement',
-    features: ['Examens illimités', 'Parcours complet 1→100', 'Mode entraînement', 'Accès aux leçons', 'Suivi de progression'],
-  },
-  premium: {
-    name: 'Premium', icon: <Crown className="w-4 h-4" />, price: '10,99', period: '/mois',
-    periodLabel: 'Facturé mensuellement · 3 jours gratuits', color: '#D97706', cta: 'Essayer gratuitement',
-    features: ['Tout dans Standard', 'Entraînement ciblé par catégorie', 'Traduction instantanée (5 langues)', 'Accès libre entre les classes', 'Guides vidéo'],
-  },
-  lifetime: {
-    // Price matches the live Stripe price (30 € one-time, "Accès à Vie — GoCivique").
-    name: 'Accès à Vie', icon: <Infinity className="w-4 h-4" />, price: '30', period: ' à vie',
-    periodLabel: 'Prix de lancement · Paiement unique, aucun abonnement, aucun renouvellement', color: '#7C3AED', cta: 'Activer à vie',
-    features: ['Tout dans Premium', 'Accès Premium complet à vie', 'Aucun prélèvement récurrent', 'Badge exclusif Membre Fondateur'],
-  },
-} as const;
-type PlanKey = keyof typeof plans;
+const PLAN_ICON: Record<PlanKey, JSX.Element> = {
+  standard: <Sparkles className="w-4 h-4" />,
+  premium: <Crown className="w-4 h-4" />,
+  lifetime: <Infinity className="w-4 h-4" />,
+};
 
 const planGradient = (id: PlanKey) =>
   id === 'lifetime' ? 'linear-gradient(135deg, #7C3AED, #4F46E5)'
@@ -114,7 +101,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
       try {
         await startCheckout(planKey, { id: user.id, email: user.email });
       } catch (err) {
-        toast.error("Erreur lors de l'activation de l'abonnement");
+        toast.error(t('gate.checkoutError'));
         console.error(err);
         setIsProcessingPlan(null);
       }
@@ -143,7 +130,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
             <div className="mx-auto mb-2 w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center border border-white/10">
               <Lock className="w-5 h-5 text-white" />
             </div>
-            <h2 className="text-lg font-bold text-white mb-0.5">Débloquez l'accès complet</h2>
+            <h2 className="text-lg font-bold text-white mb-0.5">{t('gate.title')}</h2>
             {featureLabel && (
               <div className="inline-flex items-center gap-1.5 mt-1.5 bg-white/10 px-3 py-1 rounded-full text-white/90 text-[11px] font-medium border border-white/5">
                 <Lock className="w-3 h-3" />
@@ -153,7 +140,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
             {contextText ? (
               <p className="text-xs text-white/70 mt-1.5 max-w-md mx-auto leading-relaxed">{contextText}</p>
             ) : !featureLabel && (
-              <p className="text-xs text-white/60">Choisissez le forfait idéal pour réussir votre naturalisation</p>
+              <p className="text-xs text-white/60">{t('gate.subtitle')}</p>
             )}
             {examDays !== null && (
               <div className="inline-flex items-center gap-1.5 mt-2.5 bg-amber-500/15 px-3 py-1 rounded-full text-amber-300 text-[11px] font-bold border border-amber-500/25">
@@ -170,7 +157,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
             <div className="overflow-hidden" ref={emblaRef}>
               <div className="flex gap-4 py-3 md:py-1">
                 {availablePlans.map((id, idx) => {
-                  const p = plans[id];
+                  const p = PLANS[id];
                   const isSel = idx === selectedIndex;
                   const isPremiumPlan = id === 'premium';
                   const isLifetimePlan = id === 'lifetime';
@@ -183,29 +170,29 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
                       style={isSel ? { boxShadow: `0 10px 30px -10px ${p.color}55` } : undefined}
                     >
                       {isLifetimePlan && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">Meilleur rapport</span>
+                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">{t('gate.badge.bestValue')}</span>
                       )}
                       {isPremiumPlan && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">Le plus populaire</span>
+                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-600 text-white text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">{t('gate.badge.popular')}</span>
                       )}
 
                       <div>
                         <div className="flex items-center gap-2 mb-2">
                           <span className="w-7 h-7 rounded-lg flex items-center justify-center font-bold" style={{ backgroundColor: `${p.color}15`, color: p.color }}>
-                            {p.icon}
+                            {PLAN_ICON[id]}
                           </span>
-                          <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">{p.name}</h3>
+                          <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">{t(p.nameKey)}</h3>
                         </div>
                         <div className="mb-1 flex items-baseline gap-1">
-                          <span className="text-2xl font-black text-slate-900">{p.price}€</span>
-                          <span className="text-xs text-slate-400 font-semibold">{p.period}</span>
+                          <span className="text-2xl font-black text-slate-900">{`${p.price} €`}</span>
+                          <span className="text-xs text-slate-400 font-semibold">{t(p.periodKey)}</span>
                         </div>
-                        <p className="text-[10px] text-slate-400 font-semibold mb-4 leading-normal">{p.periodLabel}</p>
+                        <p className="text-[10px] text-slate-400 font-semibold mb-4 leading-normal">{t(p.periodLabelKey)}</p>
                         <div className="space-y-2.5 mb-5 border-t border-slate-100 pt-3.5">
-                          {p.features.map((feat, i) => (
+                          {p.featureKeys.map((feat, i) => (
                             <div key={i} className="flex items-start gap-2">
                               <Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
-                              <span className="text-xs text-slate-600 leading-snug">{feat}</span>
+                              <span className="text-xs text-slate-600 leading-snug">{t(feat)}</span>
                             </div>
                           ))}
                         </div>
@@ -218,7 +205,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
                         className="hidden md:flex w-full text-white rounded-xl font-bold text-xs h-10 shadow-sm transition-all hover:scale-[1.01] active:scale-[0.99] mt-auto"
                         style={{ background: planGradient(id) }}
                       >
-                        {isProcessingPlan === id ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{p.cta}<ArrowRight className="w-3.5 h-3.5 ml-1.5" /></>}
+                        {isProcessingPlan === id ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{t(p.ctaKey)}<ArrowRight className="w-3.5 h-3.5 ml-1.5" /></>}
                       </Button>
                     </div>
                   );
@@ -233,7 +220,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
                   <button
                     key={i}
                     onClick={() => emblaApi?.scrollTo(i)}
-                    aria-label={`Forfait ${i + 1}`}
+                    aria-label={t('gate.planDot').replace('{n}', String(i + 1))}
                     className={`h-1.5 rounded-full transition-all ${i === selectedIndex ? 'w-5 bg-[#0055A4]' : 'w-1.5 bg-slate-300'}`}
                   />
                 ))}
@@ -244,14 +231,14 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
                 className="w-full mt-4 text-white rounded-xl font-bold text-sm h-12 shadow-md transition-all active:scale-[0.99]"
                 style={{ background: planGradient(selectedPlan) }}
               >
-                {isProcessingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{plans[selectedPlan].cta} — {plans[selectedPlan].name}<ArrowRight className="w-4 h-4 ml-2" /></>}
+                {isProcessingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{t(PLANS[selectedPlan].ctaKey)} — {t(PLANS[selectedPlan].nameKey)}<ArrowRight className="w-4 h-4 ml-2" /></>}
               </Button>
             </div>
 
             {/* Free plan comparison + secure payment */}
             <div className="mt-5 rounded-2xl bg-white border border-slate-200/80 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-sm">
               <div>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Forfait Gratuit Actuel</p>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">{t('gate.freeCurrent')}</p>
                 <div className="flex flex-wrap gap-x-3.5 gap-y-1 mt-1">
                   {[t('gate.free.exam1'), t('gate.free.classes'), t('gate.free.sequential')].map((f) => (
                     <span key={f} className="text-[11px] text-slate-500 flex items-center gap-1">
@@ -262,7 +249,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
               </div>
               <div className="text-left md:text-right border-t md:border-t-0 md:border-l border-slate-100 pt-2.5 md:pt-0 md:pl-4 flex-shrink-0 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                <span className="text-[11px] font-semibold text-slate-500">Paiement Stripe sécurisé 🔒</span>
+                <span className="text-[11px] font-semibold text-slate-500">{t('gate.securePayment')}</span>
               </div>
             </div>
           </div>

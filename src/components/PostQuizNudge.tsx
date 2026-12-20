@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Flame, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 interface PostQuizNudgeProps {
     scorePercent: number;
@@ -9,6 +10,7 @@ interface PostQuizNudgeProps {
 }
 
 export default function PostQuizNudge({ scorePercent, onUpgrade, onDismiss }: PostQuizNudgeProps) {
+    const { t } = useLanguage();
     const [visible, setVisible] = useState(false);
 
     useEffect(() => {
@@ -38,7 +40,7 @@ export default function PostQuizNudge({ scorePercent, onUpgrade, onDismiss }: Po
                     <button
                         onClick={onDismiss}
                         className="absolute top-4 right-4 text-white/40 hover:text-white/80 transition-colors p-1 rounded-full hover:bg-white/10"
-                        aria-label="Fermer"
+                        aria-label={t('common.close')}
                     >
                         <X className="h-5 w-5" />
                     </button>
@@ -50,25 +52,23 @@ export default function PostQuizNudge({ scorePercent, onUpgrade, onDismiss }: Po
                             </div>
                             <div>
                                 <div className="text-white font-black text-[17px] leading-tight">
-                                    Vous progressez vite !
+                                    {t('nudge.title')}
                                 </div>
                                 <div className="text-white/60 text-[13px] mt-0.5 flex items-center gap-1.5">
                                     <Flame className="h-3.5 w-3.5 text-orange-400 fill-orange-400 flex-none" />
-                                    Continuez sur cette lancée
+                                    {t('nudge.subtitle')}
                                 </div>
                             </div>
                         </div>
 
                         <p className="text-white/75 text-[13.5px] leading-relaxed mb-4">
-                            Passez au <strong className="text-white font-bold">Standard</strong> pour des examens
-                            illimités, le Mode Étude complet et votre Parcours personnalisé — et soyez prêt·e
-                            avant votre vraie date d'examen.
+                            {t('nudge.body')}
                         </p>
 
                         <div className="flex items-center gap-2 bg-white/8 rounded-xl px-3 py-2.5 mb-5 border border-white/10">
                             <span className="text-green-400 text-sm font-black flex-none">✓</span>
                             <span className="text-white/65 text-[12px] font-medium">
-                                Remboursé sous 7 jours · Sans engagement
+                                {t('nudge.noCommitment')}
                             </span>
                         </div>
 
@@ -76,7 +76,7 @@ export default function PostQuizNudge({ scorePercent, onUpgrade, onDismiss }: Po
                             onClick={onUpgrade}
                             className="w-full bg-white text-[#135bec] hover:bg-white/92 font-black rounded-xl h-12 text-[15px] shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] gap-2"
                         >
-                            Commencer maintenant
+                            {t('nudge.cta')}
                             <ArrowRight className="h-4 w-4" />
                         </Button>
 
@@ -84,7 +84,7 @@ export default function PostQuizNudge({ scorePercent, onUpgrade, onDismiss }: Po
                             onClick={onDismiss}
                             className="w-full text-center text-white/35 hover:text-white/60 text-xs mt-3 py-1 transition-colors"
                         >
-                            Pas maintenant
+                            {t('nudge.later')}
                         </button>
                     </div>
                 </div>

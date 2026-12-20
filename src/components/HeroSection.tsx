@@ -216,8 +216,6 @@ export default function HeroSection() {
             {t('hero.trust.days')}
           </span>
           <span className="h-3 w-px bg-slate-200" />
-          <span className="text-[11px] text-slate-400 font-medium">{t('hero.trust.noCard')}</span>
-          <span className="h-3 w-px bg-slate-200" />
           <span className="text-[11px] text-slate-400 font-medium">{t('hero.trust.freeCancel')}</span>
         </div>
       </div>

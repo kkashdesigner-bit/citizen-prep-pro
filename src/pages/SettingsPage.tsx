@@ -1,6 +1,6 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserProfile, GOAL_LABELS, type GoalType } from '@/hooks/useUserProfile';
 import { useSubscription } from '@/hooks/useSubscription';
@@ -22,9 +22,7 @@ import {
     ExternalLink, XCircle, Check, ChevronRight, Clock
 } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
-import ReferralSection from '@/components/ReferralSection';
 import PlanCard from '@/components/settings/PlanCard';
-import { generateReferralCode } from '@/utils/referral';
 
 export default function SettingsPage() {
     const navigate = useNavigate();
@@ -32,6 +30,8 @@ export default function SettingsPage() {
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
     const { tier, isPremium, isLifetime, isStandardOrAbove, loading: subLoading } = useSubscription();
     const { t } = useLanguage();
+    const [searchParams] = useSearchParams();
+    const initialTab = searchParams.get('tab') === 'billing' ? 'billing' : 'profile';
 
     /* ── Profile state ── */
     const [firstName, setFirstName] = useState('');
@@ -234,7 +234,7 @@ export default function SettingsPage() {
 
                     {/* Tabs */}
                     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
-                        <Tabs defaultValue="profile" className="w-full">
+                        <Tabs defaultValue={initialTab} className="w-full">
                             <TabsList className="w-full grid grid-cols-3 bg-[var(--dash-surface)] border border-[var(--dash-card-border)] rounded-xl h-11 p-1">
                                 <TabsTrigger value="profile" className="rounded-lg text-xs sm:text-sm font-bold gap-1.5 data-[state=active]:bg-[var(--dash-card)] data-[state=active]:text-[#0055A4] data-[state=active]:shadow-sm">
                                     <User className="h-4 w-4 hidden sm:block" /> Profil
@@ -412,12 +412,6 @@ export default function SettingsPage() {
                             </TabsContent>
                         </Tabs>
 
-                        {/* Referral — moved here from the dashboard */}
-                        {user && (
-                            <div className="mt-6">
-                                <ReferralSection referralCode={generateReferralCode(user.id)} referralCount={0} />
-                            </div>
-                        )}
                     </motion.div>
                 </div>
             </main>

@@ -10,6 +10,8 @@ import {
 import { startCheckout } from '@/lib/checkout';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { PRICE } from '@/lib/pricing';
 
 interface TierMismatchPopupProps {
   open: boolean;
@@ -20,7 +22,7 @@ interface TierMismatchPopupProps {
   featureLabel?: string;
 }
 
-/* ─── Messaging per scenario ─── */
+/* ─── Messaging per scenario (i18n) ─── */
 
 interface MismatchContent {
   emoji: string;
@@ -30,29 +32,29 @@ interface MismatchContent {
   ctaLabel: string;
 }
 
-function getContent(userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
-  // Standard user trying Premium feature
+function getContent(t: (k: string) => string, userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
+  const price = PRICE[requiredTier];
+  const ctaLabel = t(`mismatch.cta.${requiredTier}`).replace('{price}', price);
   if (userTier === 'standard' && requiredTier === 'premium') {
     return {
       emoji: '⚡',
-      title: 'Oups ! Vous avez le forfait Standard',
+      title: t('mismatch.standard.title'),
       explanation: featureLabel
-        ? `La fonctionnalité « ${featureLabel} » est réservée aux abonnés Premium.`
-        : 'Cette fonctionnalité est réservée aux abonnés Premium.',
-      benefit: 'Le forfait Premium vous permet de naviguer librement entre les classes, d\'utiliser la traduction instantanée et l\'entraînement ciblé par catégorie.',
-      ctaLabel: 'Passer au Premium — 10,99 €/mois',
+        ? t('mismatch.standard.explainFeature').replace('{feature}', featureLabel)
+        : t('mismatch.standard.explain'),
+      benefit: t('mismatch.standard.benefit'),
+      ctaLabel,
     };
   }
-
-  // Fallback — shouldn't really happen since free users should see SubscriptionGate
+  const tierName = t(`tier.name.${requiredTier}`);
   return {
     emoji: '🔒',
-    title: 'Fonctionnalité verrouillée',
-    explanation: featureLabel
-      ? `« ${featureLabel} » nécessite un abonnement ${requiredTier === 'premium' ? 'Premium' : 'Standard'}.`
-      : `Cette fonctionnalité nécessite un abonnement ${requiredTier === 'premium' ? 'Premium' : 'Standard'}.`,
-    benefit: 'Abonnez-vous pour débloquer toutes les fonctionnalités.',
-    ctaLabel: requiredTier === 'premium' ? 'Passer au Premium — 10,99 €/mois' : 'Passer au Standard — 6,99 €/mois',
+    title: t('mismatch.locked.title'),
+    explanation: (featureLabel
+      ? t('mismatch.locked.explainFeature').replace('{feature}', featureLabel)
+      : t('mismatch.locked.explain')).replace('{tier}', tierName),
+    benefit: t('mismatch.locked.benefit'),
+    ctaLabel,
   };
 }
 
@@ -65,9 +67,13 @@ export default function TierMismatchPopup({
 }: TierMismatchPopupProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const content = getContent(userTier, requiredTier, featureLabel);
+  const content = getContent(t, userTier, requiredTier, featureLabel);
+  // A paying subscriber changes plan from billing settings, never through a
+  // second checkout (that would create a second subscription).
+  const isPaying = userTier === 'standard' || userTier === 'premium' || userTier === 'lifetime';
 
   const handleUpgrade = async () => {
     if (!user) {
@@ -76,11 +82,17 @@ export default function TierMismatchPopup({
       return;
     }
 
+    if (isPaying) {
+      onOpenChange(false);
+      navigate('/settings?tab=billing');
+      return;
+    }
+
     setIsProcessing(true);
     try {
       await startCheckout(requiredTier, { id: user.id, email: user.email });
     } catch (err) {
-      toast.error("Erreur lors de la redirection vers le paiement");
+      toast.error(t('gate.checkoutError'));
       console.error(err);
       setIsProcessing(false);
     }
@@ -93,7 +105,7 @@ export default function TierMismatchPopup({
         <button
           onClick={() => onOpenChange(false)}
           className="absolute top-3 right-3 z-50 h-7 w-7 rounded-full bg-slate-100/80 hover:bg-slate-200 flex items-center justify-center text-slate-400 transition-colors"
-          aria-label="Fermer"
+          aria-label={t('common.close')}
         >
           <XIcon className="w-3.5 h-3.5" />
         </button>
@@ -136,7 +148,7 @@ export default function TierMismatchPopup({
             ) : (
               <>
                 <Sparkles className="w-4 h-4 mr-2" />
-                {content.ctaLabel}
+                {isPaying ? t('mismatch.changePlan') : content.ctaLabel}
                 <ArrowRight className="w-4 h-4 ml-2" />
               </>
             )}
@@ -145,7 +157,7 @@ export default function TierMismatchPopup({
             onClick={() => onOpenChange(false)}
             className="w-full text-center text-xs text-slate-400 hover:text-slate-600 transition-colors py-1.5"
           >
-            Non merci, rester en Standard
+            {t('mismatch.stay')}
           </button>
         </div>
       </DialogContent>

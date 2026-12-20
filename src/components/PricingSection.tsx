@@ -11,11 +11,11 @@ import SubscriptionGate from '@/components/SubscriptionGate';
 import { startCheckout, setPendingCheckout } from '@/lib/checkout';
 import { toast } from 'sonner';
 
-// Displayed prices — single source of truth. LIFETIME_PRICE MUST match the amount
-// on the live Stripe Price (STRIPE_LIFETIME_PRICE_ID). LIFETIME_OLD_PRICE is the
-// genuine former price shown crossed out (kept honest for FR consumer law).
-const LIFETIME_PRICE = '30';
-const LIFETIME_OLD_PRICE = '99';
+import { PRICE } from '@/lib/pricing';
+
+// Displayed prices come from lib/pricing (single source of truth).
+const LIFETIME_PRICE = PRICE.lifetime;
+const LIFETIME_OLD_PRICE = PRICE.lifetimeOld;
 
 export default function PricingSection() {
   const { t } = useLanguage();
@@ -47,7 +47,7 @@ export default function PricingSection() {
     { icon: Globe,     key: 'pricing.lifetime.perk3' },
     { icon: BarChart2, key: 'pricing.lifetime.perk4' },
     { icon: BookOpen,  key: 'pricing.lifetime.perk5' },
-    { icon: Star,      key: 'pricing.lifetime.perk7' },
+    { icon: Star,      key: 'pricing.lifetime.perk8' },
   ];
 
   const handleLifetimeCheckout = async () => {
@@ -221,7 +221,7 @@ export default function PricingSection() {
                   Standard <Sparkles className="h-4 w-4 text-[#f04e42]" />
                 </p>
                 <div className="flex items-baseline gap-1 mt-2">
-                  <span className="font-serif text-4xl font-bold text-[#f04e42]">6,99 €</span>
+                  <span className="font-serif text-4xl font-bold text-[#f04e42]">{`${PRICE.standard} €`}</span>
                   <span className="text-sm font-medium text-muted-foreground">{t('gate.perMonth')}</span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">{t('pricing.standard.tagline')}</p>
@@ -275,7 +275,7 @@ export default function PricingSection() {
                   Premium <Crown className="h-4 w-4 text-amber-600" />
                 </p>
                 <div className="flex items-baseline gap-1 mt-2">
-                  <span className="font-serif text-4xl font-bold text-amber-600">10,99 €</span>
+                  <span className="font-serif text-4xl font-bold text-amber-600">{`${PRICE.premium} €`}</span>
                   <span className="text-sm font-medium text-muted-foreground">{t('gate.perMonth')}</span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">{t('pricing.premium.tagline')}</p>
