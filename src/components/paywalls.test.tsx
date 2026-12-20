@@ -42,9 +42,10 @@ describe('paywall text', () => {
     expect(screen.getByText('gate.ctx.examLimit')).toBeInTheDocument();
     expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
     expect(screen.getAllByText(/^29,99\s*€$/).length).toBe(1);
+    expect(screen.getAllByText(/^69,99\s*€$/).length).toBe(1);
     expect(screen.queryByText(/^44,99\s*€$/)).toBeNull();
-    expect(screen.getByText('pricing.lifetime.banner')).toBeInTheDocument();
-    expect(screen.getByRole('switch')).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^plan-/)).toHaveLength(3);
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByText(/Débloquez/)).toBeNull();
     expect(trackMock).toHaveBeenCalledWith('paywall_seen', { context: 'exam_limit' });
     noForbidden();
@@ -54,6 +55,14 @@ describe('paywall text', () => {
     render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="premium" /></MemoryRouter>);
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
+    expect(document.body.textContent).not.toMatch(/(^|[^\d,])7,99|(^|[^\d,])19,99/);
+  });
+
+  it('SubscriptionGate: a legacy Essentiel user reaching a Complet feature sees the three cards', () => {
+    sub = { ...FREE_SUB, tier: 'standard', level: 'essentiel', isEssentielOrAbove: true, isStandardOrAbove: true };
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="premium" /></MemoryRouter>);
+    expect(screen.getByText('gate.title')).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^plan-/).map((c) => c.getAttribute('data-testid'))).toEqual(['plan-monthly', 'plan-pass_3m', 'plan-lifetime']);
   });
 
   it('SubscriptionGate: hidden for users who already have the level', () => {
@@ -68,7 +77,8 @@ describe('paywall text', () => {
   it('SubscriptionLimitWall: pricing v2 offer, 220 limit, settings reachable', () => {
     render(<MemoryRouter><SubscriptionLimitWall /></MemoryRouter>);
     expect(screen.getAllByText(/^11,99\s*€$/).length).toBe(1);
-    expect(screen.getByText('pricing.lifetime.banner')).toBeInTheDocument();
+    expect(screen.getAllByText(/^69,99\s*€$/).length).toBe(1);
+    expect(screen.getAllByTestId(/^plan-/)).toHaveLength(3);
     expect(screen.getByText('wall.logout')).toBeInTheDocument();
     expect(screen.getByText('220 / 220')).toBeInTheDocument();
     expect(screen.getByText('wall.settings')).toBeInTheDocument();
@@ -81,10 +91,10 @@ describe('paywall text', () => {
     noForbidden();
   });
 
-  it('TierMismatchPopup: a paying user is offered a plan change, not a second checkout', () => {
+  it('TierMismatchPopup: points to the offers, never a plan change or an Essentiel price', () => {
     render(<MemoryRouter><TierMismatchPopup open onOpenChange={() => {}} userTier="standard" requiredTier="premium" featureLabel="X" /></MemoryRouter>);
-    expect(screen.getByText('mismatch.changePlan')).toBeInTheDocument();
-    expect(screen.queryByText(/mismatch\.cta/)).toBeNull();
+    expect(screen.getByText('mismatch.seeOffers')).toBeInTheDocument();
+    expect(screen.queryByText(/mismatch\.cta|mismatch\.changePlan/)).toBeNull();
     noForbidden();
   });
 

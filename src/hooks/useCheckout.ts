@@ -7,13 +7,10 @@ import { startCheckout, type CheckoutSelection } from '@/lib/checkout';
 type CheckoutUser = { id: string; email?: string | null };
 export type CheckoutOutcome = 'leaving' | 'billing' | 'owned' | 'failed';
 
-/** Settings' change-plan confirmation still speaks in legacy tier names. */
-const CHANGE_PARAM = { essentiel: 'standard', complet: 'premium' } as const;
-
 /**
  * Start Stripe Checkout with the shared rules:
- * - a monthly subscriber choosing another monthly plan is sent to billing
- *   settings with the change-plan confirmation (never a second subscription);
+ * - a monthly subscriber is sent to billing settings with an explanation
+ *   (never a second subscription; plan changes are disabled server-side);
  * - the server's refusals (has_pass, lower_level, already_lifetime…) explain
  *   what to do next;
  * - failures show a toast.
@@ -34,12 +31,12 @@ export function useCheckout() {
           toast.info(t('pricing.err.already_lifetime'));
           return 'owned';
         case 'has_subscription':
-          if (selection.offer === 'monthly' && selection.level) {
-            navigate(`/settings?tab=billing&change=${CHANGE_PARAM[selection.level]}`);
-          } else {
-            toast.info(t(selection.offer === 'lifetime' ? 'checkout.subscriberLifetime' : 'pricing.err.has_subscription'));
-            navigate('/settings?tab=billing');
-          }
+          toast.info(t(
+            selection.offer === 'lifetime' ? 'checkout.subscriberLifetime'
+            : selection.offer === 'monthly' ? 'pricing.err.has_subscription_monthly'
+            : 'pricing.err.has_subscription',
+          ));
+          navigate('/settings?tab=billing');
           return 'billing';
         case 'has_pass':
         case 'lower_level':
@@ -47,7 +44,7 @@ export function useCheckout() {
           navigate('/settings?tab=billing');
           return 'billing';
         default:
-          // nothing_to_upgrade, invalid_offer
+          // nothing_to_upgrade, invalid_offer, offer_not_sold, plan_change_unavailable
           toast.error(t('pricing.err.generic'));
           return 'failed';
       }

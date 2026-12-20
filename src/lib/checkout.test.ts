@@ -27,6 +27,15 @@ import {
   PENDING_SUBSCRIPTION_KEY, readPendingPurchase, fetchAccess,
 } from './checkout';
 
+describe('pending checkout: Essentiel is no longer sold', () => {
+  beforeEach(() => localStorage.clear());
+  it('drops a fresh pending Essentiel choice instead of resuming it', () => {
+    localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ level: 'essentiel', offer: 'monthly', at: Date.now() }));
+    expect(getPendingCheckout()).toBeNull();
+    expect(localStorage.getItem(PENDING_CHECKOUT_KEY)).toBeNull();
+  });
+});
+
 describe('pending checkout', () => {
   beforeEach(() => { localStorage.clear(); vi.useRealTimers(); });
   afterEach(() => vi.useRealTimers());
@@ -34,9 +43,9 @@ describe('pending checkout', () => {
   it('keeps the selection for 30 minutes, then expires and is cleared', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
-    setPendingCheckout({ level: 'essentiel', offer: 'pass_3m' });
-    expect(JSON.parse(localStorage.getItem(PENDING_CHECKOUT_KEY)!)).toMatchObject({ level: 'essentiel', offer: 'pass_3m' });
-    expect(getPendingCheckout()).toEqual({ level: 'essentiel', offer: 'pass_3m' });
+    setPendingCheckout({ level: 'complet', offer: 'pass_3m' });
+    expect(JSON.parse(localStorage.getItem(PENDING_CHECKOUT_KEY)!)).toMatchObject({ level: 'complet', offer: 'pass_3m' });
+    expect(getPendingCheckout()).toEqual({ level: 'complet', offer: 'pass_3m' });
     vi.setSystemTime(new Date(Date.now() + PENDING_CHECKOUT_TTL_MS + 1000));
     expect(getPendingCheckout()).toBeNull();
     expect(localStorage.getItem(PENDING_CHECKOUT_KEY)).toBeNull();
@@ -145,6 +154,8 @@ describe('startCheckout', () => {
     [409, 'has_subscription', 'has_subscription'],
     [409, 'lifetime_owner', 'already_lifetime'],
     [400, 'invalid_offer', 'invalid_offer'],
+    [400, 'offer_not_sold', 'offer_not_sold'],
+    [409, 'plan_change_unavailable', 'plan_change_unavailable'],
   ])('server %s %s → %s, no redirect', async (status, code, expected) => {
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status, json: async () => ({ code }) }) as any);
     expect(await startCheckout({ level: 'essentiel', offer: 'monthly' }, { id: 'u1' })).toBe(expected);

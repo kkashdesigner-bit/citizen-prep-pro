@@ -2,26 +2,6 @@ import { callEdge } from '@/lib/edge';
 
 /** Billing actions served by the stripe-portal Edge Function. */
 
-export type PlanTier = 'standard' | 'premium';
-
-export type ChangePlanResult =
-  | { ok: true; tier: string; status: string }
-  | { ok: false; code: 'invalid_tier' | 'lifetime' | 'same_plan' | 'no_subscription' | 'error' };
-
-const CHANGE_CODES = new Set(['invalid_tier', 'lifetime', 'same_plan', 'no_subscription']);
-
-/** Switch an existing subscription to another plan (prorated by Stripe). */
-export async function changePlan(tier: PlanTier): Promise<ChangePlanResult> {
-  try {
-    const { status, data } = await callEdge('stripe-portal', { action: 'change_plan', tier });
-    if (status === 200 && data?.success) return { ok: true, tier: String(data.tier ?? tier), status: String(data.status ?? '') };
-    const code = data?.code;
-    return { ok: false, code: CHANGE_CODES.has(code) ? code : 'error' };
-  } catch {
-    return { ok: false, code: 'error' };
-  }
-}
-
 export interface BillingStatus {
   active: boolean;
   status: string | null;

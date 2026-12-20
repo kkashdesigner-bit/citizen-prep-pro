@@ -1,11 +1,10 @@
 import { Button } from '@/components/ui/button';
-import { ArrowLeftRight, ArrowUpCircle, Check, Clock, Crown, ExternalLink, Infinity as InfinityIcon, Loader2, Sparkles, XCircle } from 'lucide-react';
+import { Check, Clock, Crown, ExternalLink, Infinity as InfinityIcon, Languages, Loader2, Sparkles, XCircle } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { AccessLevel } from '@/hooks/useSubscription';
 import { levelLabel } from '@/lib/subscriptionTiers';
-import { PRICES, formatEur, type Level } from '@/lib/pricing';
+import { PRICES, SOLD, formatEur, type Level } from '@/lib/pricing';
 import type { CheckoutOffer, CheckoutSelection } from '@/lib/checkout';
-import { LEVEL_FEATURES } from '@/components/pricing/PricingGrid';
 import AccessChip from '@/components/AccessChip';
 import type { AccessKind } from '@/hooks/useAccessKind';
 import ConsentNotice from '@/components/pricing/ConsentNotice';
@@ -14,6 +13,12 @@ import ConsentNotice from '@/components/pricing/ConsentNotice';
 export type PlanKind = AccessKind;
 
 type StyleKey = AccessLevel | 'lifetime';
+
+/** What each level includes (display; Essentiel is a legacy level, no longer sold). */
+const LEVEL_FEATURES: Record<Level, string[]> = {
+  complet: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.catTraining', 'pricing.feat.translation'],
+  essentiel: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.training', 'pricing.feat.progress'],
+};
 
 const FEATURES: Record<StyleKey, string[]> = {
   free: ['pricing.feat.classes10', 'pricing.feat.exam1', 'gate.free.sequential'],
@@ -40,9 +45,7 @@ export interface PlanCardProps {
   billingLoading: boolean;
   onManage: () => void;
   onCancel: () => void;
-  /** Switch a monthly subscription to the other level (stripe-portal change_plan). */
-  onChangePlan: (level: Level) => void;
-  /** Buy through Stripe Checkout (upgrade a pass, lifetime). */
+  /** Buy through Stripe Checkout (translation add-on, extension, lifetime). Always Complet. */
   onCheckout: (selection: CheckoutSelection) => void;
   /** Offer being processed by onCheckout: its button spins, checkout buttons are disabled. */
   busyOffer?: CheckoutOffer | null;
@@ -56,7 +59,7 @@ const BTN = 'flex-1 font-bold rounded-xl h-11 transition-all gap-2';
 
 export default function PlanCard({
   level, kind, examDate, cancelPending, periodEnd, billingLoading, onManage, onCancel,
-  onChangePlan, onCheckout, busyOffer = null, noCustomer, trialEnd,
+  onCheckout, busyOffer = null, noCustomer, trialEnd,
 }: PlanCardProps) {
   const { t, language } = useLanguage();
   const styleKey: StyleKey = kind === 'lifetime' ? 'lifetime' : level;
@@ -64,8 +67,9 @@ export default function PlanCard({
   const Icon = style.icon;
   const monthly = kind === 'monthly';
   const paidLevel: Level | null = level === 'free' ? null : level;
-  const otherLevel: Level = level === 'essentiel' ? 'complet' : 'essentiel';
-  const lifetimePrice = formatEur(PRICES.complet.lifetime, language);
+  const lifetimePrice = formatEur(SOLD.lifetime, language);
+  // Legacy Essentiel (monthly or pass): translation is added by buying the Complet 3-month pass.
+  const addTranslation = level === 'essentiel' && (monthly || kind === 'pass');
 
   const badge = cancelPending && monthly
     ? (periodEnd ? t('settings.plan.status.activeUntil').replace('{date}', periodEnd) : t('settings.plan.status.cancelPending'))
@@ -74,6 +78,7 @@ export default function PlanCard({
   const priceLine =
     kind === 'free' ? t('settings.plan.price.free')
     : kind === 'lifetime' ? t('settings.plan.price.oneTime').replace('{price}', lifetimePrice)
+    // Legacy Essentiel keeps its old price line: read from PRICES, not SOLD.
     : kind === 'monthly' && paidLevel ? t('settings.plan.perMonth').replace('{price}', formatEur(PRICES[paidLevel].monthly, language))
     : kind === 'pass' ? t('settings.plan.passLine')
     : null;
@@ -101,12 +106,12 @@ export default function PlanCard({
         </div>
 
         {kind === 'pass' && (
-          // Once, above every purchase on a pass: the extension, the upgrade, lifetime.
+          // Once, above every purchase on a pass: the extension, the translation add-on, lifetime.
           <ConsentNotice className="mt-4 text-[var(--dash-text-muted)]" />
         )}
 
         {kind === 'pass' && (
-          <AccessChip kind={kind} examDate={examDate} onExtend={onCheckout} busyOffer={busyOffer} className="mt-4" />
+          <AccessChip kind={kind} examDate={examDate} onExtend={onCheckout} busyOffer={busyOffer} showConsent={false} className="mt-4" />
         )}
 
         {monthly && cancelPending && (
@@ -140,7 +145,7 @@ export default function PlanCard({
       </div>
 
       {monthly && (
-        // Above the button group: the lifetime purchase is the only new purchase here.
+        // Above the button group: the translation add-on and lifetime purchases.
         <ConsentNotice className="mt-6 text-[var(--dash-text-muted)]" />
       )}
 
@@ -149,21 +154,11 @@ export default function PlanCard({
           <p className="text-sm text-[var(--dash-text-muted)]">{t('settings.plan.lifetimeNote')}</p>
         )}
 
-        {monthly && !cancelPending && paidLevel && (
-          <Button onClick={() => onChangePlan(otherLevel)} variant="outline"
-            className={`${BTN} border-[#0055A4]/30 text-[#0055A4] hover:bg-[#0055A4]/5`}>
-            <ArrowLeftRight className="h-4 w-4" />
-            {t('settings.plan.changeTo')
-              .replace('{plan}', levelLabel(t, otherLevel))
-              .replace('{price}', formatEur(PRICES[otherLevel].monthly, language))}
-          </Button>
-        )}
-
-        {kind === 'pass' && level === 'essentiel' && (
-          <Button onClick={() => onCheckout({ level: 'complet', offer: 'upgrade_pass' })} disabled={!!busyOffer}
+        {addTranslation && (
+          <Button onClick={() => onCheckout({ level: 'complet', offer: 'pass_3m' })} disabled={!!busyOffer}
             className={`${BTN} bg-[#0055A4] hover:bg-[#1B6ED6] text-white shadow-[0_4px_14px_rgba(0,85,164,0.25)]`}>
-            {spinner('upgrade_pass') ?? <ArrowUpCircle className="h-4 w-4" />}
-            {t('settings.plan.upgradePass')}
+            {spinner('pass_3m') ?? <Languages className="h-4 w-4" />}
+            {t('settings.plan.addTranslation')}
           </Button>
         )}
 

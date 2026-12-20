@@ -3,11 +3,12 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
-import { PRICES, formatEur, formatLongDate } from '@/lib/pricing';
+import { SOLD, formatEur, formatLongDate } from '@/lib/pricing';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 import type { AccessKind } from '@/hooks/useAccessKind';
 import type { CheckoutOffer, CheckoutSelection } from '@/lib/checkout';
+import ConsentNotice from '@/components/pricing/ConsentNotice';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** "Ending soon" window: the one-month extension is offered from here on. */
@@ -27,6 +28,11 @@ interface AccessChipProps {
    */
   onExtend?: (selection: CheckoutSelection) => void;
   busyOffer?: CheckoutOffer | null;
+  /**
+   * Show the withdrawal-right consent next to the Prolonger button (default:
+   * yes, for the dashboard). Settings passes false: its card shows it once.
+   */
+  showConsent?: boolean;
 }
 
 /**
@@ -35,11 +41,14 @@ interface AccessChipProps {
  * - monthly → "Renouvellement le {date}";
  * - pass → "Accès jusqu'au {date}", plus, while the pass is running, a
  *   warning when it ends before the exam and an extension button (Stripe
- *   Checkout, offer 'extension') when it ends before the exam or within 7 days;
+ *   Checkout, Complet 'extension' at every level — only Complet is sold) when
+ *   it ends before the exam or within 7 days, with the consent line;
  * - unknown → "Accès jusqu'au {date}" only.
  * Free users see nothing.
  */
-export default function AccessChip({ kind, examDate, className, onExtend, busyOffer: sharedBusy = null }: AccessChipProps) {
+export default function AccessChip({
+  kind, examDate, className, onExtend, busyOffer: sharedBusy = null, showConsent = true,
+}: AccessChipProps) {
   const { t, language } = useLanguage();
   const { level, accessUntil, isLifetime, loading } = useSubscription();
   const own = usePlanCheckout();
@@ -83,10 +92,10 @@ export default function AccessChip({ kind, examDate, className, onExtend, busyOf
 
   const extend = () => {
     track('pass_extended', { level });
-    void choose({ level, offer: 'extension' });
+    void choose({ level: 'complet', offer: 'extension' });
   };
   const extendLabel = endingSoon
-    ? t('access.chip.extendMonth').replace('{price}', formatEur(PRICES[level].extension, language))
+    ? t('access.chip.extendMonth').replace('{price}', formatEur(SOLD.extension, language))
     : t('access.chip.extend');
   const extendButton = (
     <Button
@@ -101,22 +110,27 @@ export default function AccessChip({ kind, examDate, className, onExtend, busyOf
     </Button>
   );
 
-  if (endsBeforeExam) {
-    return (
-      <span role="status" className={cn(pill, 'border-amber-300 bg-amber-50 text-amber-900', className)}>
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span>{t('access.chip.endsBeforeExam')}</span>
-        {dateText}
-        {extendButton}
-      </span>
-    );
-  }
-
-  return (
-    <span className={cn(pill, 'border-amber-200 bg-white text-slate-800', className)}>
+  const chip = endsBeforeExam ? (
+    <span role="status" className={cn(pill, 'border-amber-300 bg-amber-50 text-amber-900', !showConsent && className)}>
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span>{t('access.chip.endsBeforeExam')}</span>
+      {dateText}
+      {extendButton}
+    </span>
+  ) : (
+    <span className={cn(pill, 'border-amber-200 bg-white text-slate-800', !showConsent && className)}>
       <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
       {dateText}
       {extendButton}
     </span>
+  );
+
+  if (!showConsent) return chip;
+  // Buying the extension waives the withdrawal right: say so next to the button.
+  return (
+    <div className={cn('flex flex-col items-start gap-1.5', className)}>
+      {chip}
+      <ConsentNotice className="text-current opacity-80" />
+    </div>
   );
 }

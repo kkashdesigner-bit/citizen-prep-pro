@@ -8,28 +8,14 @@ vi.mock('@/integrations/supabase/client', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'tok' } } }) } },
 }));
 
-import { changePlan, openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd } from './billing';
+import * as billing from './billing';
+import { openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd } from './billing';
 
 describe('billing (stripe-portal)', () => {
   beforeEach(() => { fetchMock.mockClear(); vi.stubGlobal('fetch', fetchMock); });
 
-  it('change_plan: sends the action and maps success', async () => {
-    reply = { status: 200, body: { success: true, tier: 'premium', status: 'active' } };
-    expect(await changePlan('premium')).toEqual({ ok: true, tier: 'premium', status: 'active' });
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toMatch(/\/functions\/v1\/stripe-portal$/);
-    expect(JSON.parse(init.body)).toEqual({ action: 'change_plan', tier: 'premium' });
-  });
-
-  it.each([
-    [400, { code: 'invalid_tier' }, 'invalid_tier'],
-    [409, { code: 'lifetime' }, 'lifetime'],
-    [409, { code: 'same_plan' }, 'same_plan'],
-    [404, { code: 'no_subscription' }, 'no_subscription'],
-    [500, { error: 'boom' }, 'error'],
-  ])('change_plan %s %o → %s', async (status, body, code) => {
-    reply = { status, body };
-    expect(await changePlan('standard')).toEqual({ ok: false, code });
+  it('has no change_plan client (plan changes are disabled server-side)', () => {
+    expect('changePlan' in billing).toBe(false);
   });
 
   it('portal: url, or no_customer for people who never paid', async () => {

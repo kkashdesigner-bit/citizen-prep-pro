@@ -5,6 +5,7 @@ import { ArrowRight, X, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { SOLD, formatEur } from '@/lib/pricing';
 
 /**
  * A slim, dismissible conversion bar fixed to the bottom of the landing page.
@@ -16,7 +17,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 export default function StickyCtaBar() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { isStandardOrAbove, loading } = useSubscription();
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -48,7 +49,7 @@ export default function StickyCtaBar() {
             {t('landing.sticky.title')}
           </p>
           <p className="hidden truncate text-xs text-white/60 sm:block">
-            {t('landing.sticky.subtitle')}
+            {t('landing.sticky.subtitle').replace('{price}', formatEur(SOLD.lifetime, language))}
           </p>
         </div>
         <Button

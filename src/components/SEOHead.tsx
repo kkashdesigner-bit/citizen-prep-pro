@@ -1,6 +1,6 @@
 import { Helmet } from 'react-helmet-async';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { PRICES } from '@/lib/pricing';
+import { SOLD } from '@/lib/pricing';
 
 interface SEOHeadProps {
     titleKey?: string;
@@ -130,26 +130,26 @@ export default function SEOHead({
             },
             {
                 "@type": "Offer",
-                "price": schemaPrice(PRICES.essentiel.monthly),
+                "price": schemaPrice(SOLD.monthly),
                 "priceCurrency": "EUR",
-                "name": "Essentiel",
-                "description": "Mensuel — examens illimités, parcours complet 1→100, suivi de progression",
+                "name": "Mensuel",
+                "description": "Complet, avec la traduction — examens illimités, parcours complet 1→100, entraînement par catégorie ; s'arrête après votre examen",
                 "availability": "https://schema.org/InStock"
             },
             {
                 "@type": "Offer",
-                "price": schemaPrice(PRICES.complet.monthly),
+                "price": schemaPrice(SOLD.pass_3m),
                 "priceCurrency": "EUR",
-                "name": "Complet",
-                "description": "Mensuel — tout Essentiel, plus entraînement par catégorie et traductions",
+                "name": "Pass 3 mois",
+                "description": "Complet, avec la traduction — paiement unique, sans abonnement",
                 "availability": "https://schema.org/InStock"
             },
             {
                 "@type": "Offer",
-                "price": schemaPrice(PRICES.complet.lifetime),
+                "price": schemaPrice(SOLD.lifetime),
                 "priceCurrency": "EUR",
-                "name": "Accès à vie",
-                "description": "Paiement unique — accès Complet à vie",
+                "name": "À vie",
+                "description": "Paiement unique — accès Complet à vie, toutes les étapes : CSP, carte de résident, naturalisation",
                 "availability": "https://schema.org/InStock"
             }
         ],
@@ -206,14 +206,21 @@ export default function SEOHead({
             },
             {
                 "@type": "Offer",
-                "price": schemaPrice(PRICES.essentiel.monthly),
+                "price": schemaPrice(SOLD.monthly),
                 "priceCurrency": "EUR",
-                "description": "Essentiel mensuel — examens illimités, parcours complet",
+                "description": "Mensuel — accès Complet avec la traduction, s'arrête après votre examen",
                 "availability": "https://schema.org/InStock"
             },
             {
                 "@type": "Offer",
-                "price": schemaPrice(PRICES.complet.lifetime),
+                "price": schemaPrice(SOLD.pass_3m),
+                "priceCurrency": "EUR",
+                "description": "Pass 3 mois — accès Complet avec la traduction, paiement unique",
+                "availability": "https://schema.org/InStock"
+            },
+            {
+                "@type": "Offer",
+                "price": schemaPrice(SOLD.lifetime),
                 "priceCurrency": "EUR",
                 "description": "Accès à vie — paiement unique, accès Complet",
                 "availability": "https://schema.org/InStock"

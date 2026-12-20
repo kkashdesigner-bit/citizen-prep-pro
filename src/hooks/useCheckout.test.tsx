@@ -33,11 +33,19 @@ describe('useCheckout', () => {
     expect(startMock).toHaveBeenCalledWith({ level: 'complet', offer: 'pass_3m' }, { id: 'u1' });
   });
 
-  it('monthly subscriber choosing another monthly → billing with the change-plan confirmation', async () => {
+  it('monthly subscriber choosing a monthly plan → billing with an explanation, never the change-plan dialog', async () => {
     result = 'has_subscription';
     const { out, path } = await run({ level: 'complet', offer: 'monthly' });
     expect(out).toBe('billing');
-    expect(path).toBe('/settings?tab=billing&change=premium');
+    expect(path).toBe('/settings?tab=billing');
+    expect(path).not.toMatch(/change=/);
+    expect(toastInfo).toHaveBeenCalledWith('pricing.err.has_subscription_monthly');
+  });
+
+  it('subscriber choosing the 3-month pass → the pass explanation', async () => {
+    result = 'has_subscription';
+    await run({ level: 'complet', offer: 'pass_3m' });
+    expect(toastInfo).toHaveBeenCalledWith('pricing.err.has_subscription');
   });
 
   it('subscriber choosing a one-time offer → billing with an explanation', async () => {
@@ -70,9 +78,10 @@ describe('useCheckout', () => {
     expect(path).toBe('/');
   });
 
-  it.each(['nothing_to_upgrade', 'invalid_offer'])('%s → generic error toast', async (code) => {
+  it.each(['nothing_to_upgrade', 'invalid_offer', 'offer_not_sold', 'plan_change_unavailable'])('%s → generic error toast', async (code) => {
     result = code;
-    const { out } = await run({ offer: 'upgrade_pass' });
+    const { out, path } = await run({ level: 'complet', offer: 'pass_3m' });
+    expect(path).toBe('/');
     expect(out).toBe('failed');
     expect(toastError).toHaveBeenCalledWith('pricing.err.generic');
   });

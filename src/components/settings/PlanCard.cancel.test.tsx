@@ -10,7 +10,7 @@ import PlanCard, { type PlanCardProps } from './PlanCard';
 const onCancel = vi.fn();
 const base: Omit<PlanCardProps, 'level' | 'kind'> = {
   cancelPending: false, periodEnd: '1 février 2027', billingLoading: false,
-  onManage: vi.fn(), onCancel, onChangePlan: vi.fn(), onCheckout: vi.fn(),
+  onManage: vi.fn(), onCancel, onCheckout: vi.fn(),
 };
 const renderCard = (p: Partial<PlanCardProps> & Pick<PlanCardProps, 'level' | 'kind'>) =>
   render(<MemoryRouter><PlanCard {...base} {...p} /></MemoryRouter>);

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactElement } from 'react';
+
+// The dashboard chip shows the consent line, which links to the CGV page.
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const DICT: Record<string, string> = {
   'access.chip.lifetime': 'Accès à vie',
@@ -8,7 +13,10 @@ const DICT: Record<string, string> = {
   'access.chip.endsBeforeExam': 'Votre pass se termine avant votre examen',
   'access.chip.extend': 'Prolonger',
   'access.chip.extendMonth': "Prolonger d'un mois – {price}",
+  'pricing.consent': "En achetant, vous demandez l'accès immédiat et renoncez à votre droit de rétractation de 14 jours.",
+  'pricing.consent.terms': 'Voir les CGV',
 };
+const CONSENT = /renoncez à votre droit de rétractation/;
 
 let lang = 'fr';
 let sub: any;
@@ -88,12 +96,13 @@ describe('AccessChip', () => {
     expect(trackMock).toHaveBeenCalledWith('pass_extended', { level: 'complet' });
   });
 
-  it('7 days or less left on Essentiel: "Prolonger d\'un mois – 6,99 €" button', () => {
+  it('essentiel pass ending in 5 days: "Prolonger d\'un mois – 9,99 €", checkout Complet extension', () => {
     sub = paid('essentiel', '2027-01-15T12:00:00Z');
     render(<AccessChip kind="pass" />);
-    const btn = screen.getByRole('button', { name: "Prolonger d'un mois – 6,99 €" });
+    expect(screen.queryByText(/6,99/)).toBeNull();
+    const btn = screen.getByRole('button', { name: "Prolonger d'un mois – 9,99 €" });
     fireEvent.click(btn);
-    expect(chooseMock).toHaveBeenCalledWith({ level: 'essentiel', offer: 'extension' });
+    expect(chooseMock).toHaveBeenCalledWith({ level: 'complet', offer: 'extension' });
     expect(trackMock).toHaveBeenCalledWith('pass_extended', { level: 'essentiel' });
     expect(screen.getByText("Accès jusqu'au 15 janvier 2027")).toBeInTheDocument();
   });
@@ -139,7 +148,7 @@ describe('AccessChip', () => {
     expect(screen.getByText('Votre pass se termine avant votre examen')).toBeInTheDocument();
     expect(screen.getByText("Accès jusqu'au 15 janvier 2027")).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: "Prolonger d'un mois – 6,99 €" })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "Prolonger d'un mois – 9,99 €" })).toBeInTheDocument();
   });
 
   it('7 days or less left on Complet: "Prolonger d\'un mois – 9,99 €" button', () => {
@@ -149,11 +158,18 @@ describe('AccessChip', () => {
     expect(chooseMock).toHaveBeenCalledWith({ level: 'complet', offer: 'extension' });
   });
 
-  it('the extension price follows PRICES[level].extension (English formatting)', () => {
+  it('the extension price is the sold one, SOLD.extension (English formatting)', () => {
     lang = 'en';
     sub = paid('essentiel', '2027-01-15T12:00:00Z');
     render(<AccessChip kind="pass" />);
-    expect(screen.getByRole('button', { name: /6\.99/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /9\.99/ })).toBeInTheDocument();
+  });
+
+  it('pass ends before the exam on Essentiel: "Prolonger" buys the Complet extension', () => {
+    sub = paid('essentiel', '2027-03-15T12:00:00Z');
+    render(<AccessChip kind="pass" examDate="2027-05-20" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Prolonger' }));
+    expect(chooseMock).toHaveBeenCalledWith({ level: 'complet', offer: 'extension' });
   });
 
   it('shared checkout (Settings): onExtend is used and busy from elsewhere disables the button', () => {
@@ -172,5 +188,42 @@ describe('AccessChip', () => {
     sub = paid('complet', '2027-03-15T12:00:00Z');
     render(<AccessChip kind="pass" examDate="2027-05-20" />);
     expect(screen.getByRole('button')).toBeDisabled();
+  });
+});
+
+describe('AccessChip: withdrawal-right consent next to the Prolonger button', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-10T12:00:00Z'));
+    lang = 'fr';
+    ownBusy = null;
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('dashboard chip: the consent line and CGV link sit with the Prolonger button', () => {
+    sub = paid('essentiel', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="pass" />);
+    expect(screen.getAllByText(CONSENT)).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Voir les CGV' })).toHaveAttribute('href', '/terms');
+  });
+
+  it('dashboard chip, pass ending before the exam: consent shown too', () => {
+    sub = paid('complet', '2027-03-15T12:00:00Z');
+    render(<AccessChip kind="pass" examDate="2027-05-20" />);
+    expect(screen.getAllByText(CONSENT)).toHaveLength(1);
+  });
+
+  it('nothing to buy (no Prolonger button): no consent', () => {
+    sub = paid('complet', '2027-03-15T12:00:00Z');
+    render(<AccessChip kind="pass" examDate="2027-03-01" />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(CONSENT)).toBeNull();
+  });
+
+  it('showConsent={false} (Settings card shows it once already): no consent in the chip', () => {
+    sub = paid('essentiel', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="pass" onExtend={vi.fn()} showConsent={false} />);
+    expect(screen.getByRole('button')).toBeInTheDocument();
+    expect(screen.queryByText(CONSENT)).toBeNull();
   });
 });

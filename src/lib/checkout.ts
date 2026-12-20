@@ -34,7 +34,7 @@ export const PENDING_CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
 /**
  * 'redirected': on the way to Stripe.
- * 'has_subscription': a monthly subscriber → change plan in billing instead.
+ * 'has_subscription': a monthly subscriber → billing settings instead.
  * The other values are the server's refusals (409 / 400 { code }).
  */
 export type CheckoutResult =
@@ -44,10 +44,13 @@ export type CheckoutResult =
   | 'has_pass'
   | 'already_lifetime'
   | 'nothing_to_upgrade'
-  | 'invalid_offer';
+  | 'invalid_offer'
+  | 'offer_not_sold'
+  | 'plan_change_unavailable';
 
 const SERVER_CODES: ReadonlySet<string> = new Set([
   'has_subscription', 'lower_level', 'has_pass', 'already_lifetime', 'nothing_to_upgrade', 'invalid_offer',
+  'offer_not_sold', 'plan_change_unavailable',
 ]);
 
 /** localStorage key read by SubscriptionSuccess to celebrate a purchase made from this browser. */
@@ -175,7 +178,8 @@ export function getPendingCheckout(): CheckoutSelection | null {
     const fresh = typeof parsed.at === 'number' && Date.now() - parsed.at <= PENDING_CHECKOUT_TTL_MS;
     if (fresh && parsed.offer !== undefined) {
       const offerOk = OFFERS.includes(parsed.offer as CheckoutOffer);
-      const levelOk = parsed.level === undefined || LEVELS.includes(parsed.level as Level);
+      // Only Complet is sold now: an older pending Essentiel choice is dropped, not resumed.
+      const levelOk = parsed.level === undefined || parsed.level === 'complet';
       if (offerOk && levelOk) {
         return parsed.level
           ? { level: parsed.level as Level, offer: parsed.offer as CheckoutOffer }

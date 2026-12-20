@@ -3,21 +3,15 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import { SubscriptionTier } from '@/hooks/useSubscription';
-import {
-  AlertTriangle, ArrowRight, Crown, X as XIcon,
-  Loader2, Lock, Sparkles
-} from 'lucide-react';
-import { useCheckout } from '@/hooks/useCheckout';
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { ArrowRight, Crown, X as XIcon, Sparkles } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { PRICES, formatEur } from '@/lib/pricing';
 import { levelLabel } from '@/lib/subscriptionTiers';
 
 interface TierMismatchPopupProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   userTier: SubscriptionTier;
+  /** Legacy tier name of the blocked feature. Only Complet is sold either way. */
   requiredTier: 'standard' | 'premium';
   /** A short description of why they're blocked */
   featureLabel?: string;
@@ -30,13 +24,9 @@ interface MismatchContent {
   title: string;
   explanation: string;
   benefit: string;
-  ctaLabel: string;
 }
 
-function getContent(t: (k: string) => string, language: string, userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
-  // Monthly display price of the level that unlocks the feature (pricing v2).
-  const price = formatEur(PRICES[requiredTier === 'premium' ? 'complet' : 'essentiel'].monthly, language);
-  const ctaLabel = t(`mismatch.cta.${requiredTier}`).replace('{price}', price);
+function getContent(t: (k: string) => string, userTier: SubscriptionTier, requiredTier: 'standard' | 'premium', featureLabel?: string): MismatchContent {
   if (userTier === 'standard' && requiredTier === 'premium') {
     return {
       emoji: '⚡',
@@ -45,21 +35,26 @@ function getContent(t: (k: string) => string, language: string, userTier: Subscr
         ? t('mismatch.standard.explainFeature').replace('{feature}', featureLabel)
         : t('mismatch.standard.explain'),
       benefit: t('mismatch.standard.benefit'),
-      ctaLabel,
     };
   }
-  const tierName = t(`tier.name.${requiredTier}`);
   return {
     emoji: '🔒',
     title: t('mismatch.locked.title'),
     explanation: (featureLabel
       ? t('mismatch.locked.explainFeature').replace('{feature}', featureLabel)
-      : t('mismatch.locked.explain')).replace('{tier}', tierName),
+      : t('mismatch.locked.explain')).replace('{tier}', levelLabel(t, 'complet')),
     benefit: t('mismatch.locked.benefit'),
-    ctaLabel,
   };
 }
 
+/**
+ * A user whose access does not cover a feature. The CTA opens the offers in
+ * billing settings and never buys anything itself: there a free user sees the
+ * three Complet cards (with the consent line and the exam-date
+ * recommendation), and a legacy Essentiel user sees "Ajouter la traduction"
+ * and lifetime. So this popup never sells Essentiel and never reaches the
+ * (disabled) plan change.
+ */
 export default function TierMismatchPopup({
   open,
   onOpenChange,
@@ -69,31 +64,13 @@ export default function TierMismatchPopup({
 }: TierMismatchPopupProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { t, language } = useLanguage();
-  const [isProcessing, setIsProcessing] = useState(false);
-  const checkout = useCheckout();
+  const { t } = useLanguage();
 
-  const content = getContent(t, language, userTier, requiredTier, featureLabel);
-  // Anyone with paid access sees "change plan". Whether that is a monthly plan
-  // change or a pass upgrade is decided by the server (409 has_subscription /
-  // has_pass), which useCheckout turns into the right Settings route.
-  const isPaying = userTier === 'standard' || userTier === 'premium' || userTier === 'lifetime';
+  const content = getContent(t, userTier, requiredTier, featureLabel);
 
-  const handleUpgrade = async () => {
-    if (!user) {
-      onOpenChange(false);
-      navigate('/auth');
-      return;
-    }
-
-    if (userTier === 'lifetime') {
-      onOpenChange(false);
-      navigate('/settings?tab=billing');
-      return;
-    }
-
-    setIsProcessing(true);
-    if ((await checkout({ level: requiredTier === 'premium' ? 'complet' : 'essentiel', offer: 'monthly' }, { id: user.id, email: user.email })) !== 'leaving') setIsProcessing(false);
+  const seeOffers = () => {
+    onOpenChange(false);
+    navigate(user ? '/settings?tab=billing' : '/auth');
   };
 
   return (
@@ -102,7 +79,7 @@ export default function TierMismatchPopup({
         {/* Close button */}
         <button
           onClick={() => onOpenChange(false)}
-          className="absolute top-3 right-3 z-50 h-7 w-7 rounded-full bg-slate-100/80 hover:bg-slate-200 flex items-center justify-center text-slate-400 transition-colors"
+          className="absolute top-3 end-3 z-50 h-7 w-7 rounded-full bg-slate-100/80 hover:bg-slate-200 flex items-center justify-center text-slate-400 transition-colors"
           aria-label={t('common.close')}
         >
           <XIcon className="w-3.5 h-3.5" />
@@ -128,7 +105,7 @@ export default function TierMismatchPopup({
           <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-100 rounded-xl p-4 mb-1">
             <div className="flex items-center gap-2 mb-2">
               <Crown className="w-4 h-4 text-amber-500" />
-              <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">{levelLabel(t, requiredTier === 'premium' ? 'complet' : 'essentiel', false)}</span>
+              <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">{levelLabel(t, 'complet', false)}</span>
             </div>
             <p className="text-sm text-slate-700 leading-relaxed">{content.benefit}</p>
           </div>
@@ -137,19 +114,12 @@ export default function TierMismatchPopup({
         {/* Actions */}
         <div className="px-6 pb-5 pt-3 space-y-2">
           <Button
-            disabled={isProcessing}
-            onClick={handleUpgrade}
+            onClick={seeOffers}
             className="w-full text-white rounded-xl font-bold text-sm py-5 shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600"
           >
-            {isProcessing ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 mr-2" />
-                {isPaying ? t('mismatch.changePlan') : content.ctaLabel}
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </>
-            )}
+            <Sparkles className="w-4 h-4 me-2" />
+            {t('mismatch.seeOffers')}
+            <ArrowRight className="w-4 h-4 ms-2 rtl:rotate-180" />
           </Button>
           <button
             onClick={() => onOpenChange(false)}

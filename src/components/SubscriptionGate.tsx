@@ -35,6 +35,7 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
     const { busyOffer, choose } = usePlanCheckout(() => onOpenChange(false));
 
     // Never show a wall to someone who already has what they're reaching for.
+    // A legacy Essentiel user reaching a Complet feature sees the grid (Complet only).
     const hidden = requiredTier === 'premium' ? isComplet : isEssentielOrAbove;
 
     useEffect(() => {
@@ -99,7 +100,6 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
           <div className="p-5 md:p-6 bg-slate-50 max-h-[70vh] overflow-y-auto">
             <PricingGrid
               onSelect={choose}
-              requiredLevel={requiredTier === 'premium' ? 'complet' : undefined}
               busyOffer={busyOffer}
               examDate={profile?.exam_date ?? null}
             />

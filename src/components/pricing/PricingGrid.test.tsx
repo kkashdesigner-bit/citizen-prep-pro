@@ -7,13 +7,17 @@ import type { ReactElement } from 'react';
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const FR: Record<string, string> = {
-  'pricing.monthly.note': "S'arrête automatiquement après votre examen",
   'pricing.badge.popular': 'Le plus choisi',
   'pricing.badge.recommended': 'Recommandé pour votre examen du {date}',
-  'pricing.switch': 'Sans traduction ? Essentiel, moins cher',
-  'pricing.lifetime.banner': 'Plusieurs étapes à passer ? Accès à vie – 69,99 €',
-  'pricing.trial': 'Essai gratuit 3 jours',
-  'pricing.perMonth': '≈ {price}/mois',
+  'pricing.monthly.title': 'Mensuel',
+  'pricing.monthly.line': "S'arrête après votre examen · 3 jours d'essai",
+  'pricing.pass3.title': 'Pass 3 mois',
+  'pricing.pass3.line': 'Sans abonnement',
+  'pricing.lifetime.title': 'À vie',
+  'pricing.lifetime.line': 'Toutes les étapes : CSP, carte de résident, naturalisation',
+  'pricing.allIncluded': 'Tout est inclus, avec la traduction dans votre langue',
+  'pricing.period.month': '/mois',
+  'pricing.choose': 'Choisir',
   'pricing.lifetime.active': 'Accès à vie actif',
   'pricing.consent': "En achetant, vous demandez l'accès immédiat et renoncez à votre droit de rétractation de 14 jours.",
   'pricing.consent.terms': 'Voir les CGV',
@@ -32,7 +36,9 @@ vi.mock('@/lib/analytics', () => ({ track: (...a: unknown[]) => trackMock(...a) 
 
 import PricingGrid from './PricingGrid';
 
+const OFFERS = ['monthly', 'pass_3m', 'lifetime'] as const;
 const priceText = (offer: string) => within(screen.getByTestId(`plan-${offer}`)).getByTestId('price').textContent;
+const cards = () => screen.getAllByTestId(/^plan-/);
 
 describe('PricingGrid', () => {
   beforeEach(() => { sub = FREE; trackMock.mockClear(); });
@@ -43,41 +49,46 @@ describe('PricingGrid', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows the two Complet cards by default (no pass until the exam)', () => {
+  it('exactly three Complet cards: 11,99 €, 29,99 €, 69,99 €', () => {
     render(<PricingGrid onSelect={() => {}} />);
+    expect(cards().map((c) => c.getAttribute('data-testid'))).toEqual(['plan-monthly', 'plan-pass_3m', 'plan-lifetime']);
     expect(priceText('monthly')).toBe('11,99 €');
     expect(priceText('pass_3m')).toBe('29,99 €');
-    expect(screen.queryByTestId('plan-pass_exam')).toBeNull();
-    expect(screen.queryByText('44,99 €')).toBeNull();
-    expect(within(screen.getByTestId('plan-pass_3m')).getByText('Le plus choisi')).toBeInTheDocument();
-    const monthly = within(screen.getByTestId('plan-monthly'));
-    expect(monthly.getByText("S'arrête automatiquement après votre examen")).toBeInTheDocument();
-    expect(monthly.getByText('Essai gratuit 3 jours')).toBeInTheDocument();
-    expect(screen.getAllByText('Essai gratuit 3 jours')).toHaveLength(1);
-    expect(screen.queryByText(/€\/mois/)).toBeNull();
+    expect(priceText('lifetime')).toBe('69,99 €');
+    expect(within(screen.getByTestId('plan-monthly')).getByText('Mensuel')).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-monthly')).getByText("S'arrête après votre examen · 3 jours d'essai")).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-pass_3m')).getByText('Pass 3 mois')).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-pass_3m')).getByText('Sans abonnement')).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-lifetime')).getByText('À vie')).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-lifetime')).getByText('Toutes les étapes : CSP, carte de résident, naturalisation')).toBeInTheDocument();
   });
 
-  it('the switch swaps to the Essentiel prices', () => {
+  it('no old or Essentiel price anywhere', () => {
     render(<PricingGrid onSelect={() => {}} />);
-    expect(screen.getByText('Sans traduction ? Essentiel, moins cher')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('switch'));
-    expect(priceText('monthly')).toBe('7,99 €');
-    expect(priceText('pass_3m')).toBe('19,99 €');
-    expect(screen.queryByTestId('plan-pass_exam')).toBeNull();
+    const text = document.body.textContent ?? '';
+    for (const re of [/(^|[^\d,])7,99/, /(^|[^\d,])19,99/, /(^|[^\d,])44,99/, /(^|[^\d,])6,99/, /(^|[^\d,])30\s*€/, /(^|[^\d,])99\s*€/]) {
+      expect(text).not.toMatch(re);
+    }
   });
 
-  it('the lifetime banner shows 69,99 € and selects Complet lifetime', () => {
-    const onSelect = vi.fn();
-    render(<PricingGrid onSelect={onSelect} />);
-    const banner = screen.getByTestId('plan-lifetime');
-    expect(banner.textContent).toContain('69,99 €');
-    fireEvent.click(banner);
-    expect(onSelect).toHaveBeenCalledWith({ level: 'complet', offer: 'lifetime' });
+  it('no Essentiel switch, no level choice, no "/mois" equivalent under the passes', () => {
+    render(<PricingGrid onSelect={() => {}} />);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Essentiel/);
+    for (const offer of ['pass_3m', 'lifetime']) {
+      expect(screen.getByTestId(`plan-${offer}`).textContent).not.toMatch(/\/mois|≈/);
+    }
+    expect(screen.getByTestId('plan-monthly').textContent).toContain('/mois');
+  });
+
+  it('one line above the cards: everything included, with translation', () => {
+    render(<PricingGrid onSelect={() => {}} />);
+    const line = screen.getByText('Tout est inclus, avec la traduction dans votre langue');
+    expect(!!(line.compareDocumentPosition(screen.getByTestId('plan-monthly')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
   it('has no crossed-out price anywhere', () => {
     const { container } = render(<PricingGrid onSelect={() => {}} />);
-    fireEvent.click(screen.getByRole('switch'));
     for (const el of Array.from(container.querySelectorAll('*'))) {
       expect(String((el as HTMLElement).className)).not.toMatch(/line-through/);
       expect((el as HTMLElement).style?.textDecoration ?? '').not.toMatch(/line-through/);
@@ -85,33 +96,27 @@ describe('PricingGrid', () => {
     }
   });
 
-  it('clicking the 3-month card selects Complet pass_3m and tracks it', () => {
+  it.each(OFFERS)('the %s card selects Complet and tracks it', (offer) => {
     const onSelect = vi.fn();
     render(<PricingGrid onSelect={onSelect} />);
-    fireEvent.click(within(screen.getByTestId('plan-pass_3m')).getByRole('button'));
-    expect(onSelect).toHaveBeenCalledWith({ level: 'complet', offer: 'pass_3m' });
-    expect(trackMock).toHaveBeenCalledWith('plan_selected', { level: 'complet', offer: 'pass_3m', recommended: 'no' });
+    fireEvent.click(within(screen.getByTestId(`plan-${offer}`)).getByRole('button'));
+    expect(onSelect).toHaveBeenCalledWith({ level: 'complet', offer });
+    expect(trackMock).toHaveBeenCalledWith('plan_selected', { level: 'complet', offer, recommended: 'no' });
   });
 
-  it('after the switch, a card selects the Essentiel offer', () => {
+  it('a legacy Essentiel user sees the same three Complet cards', () => {
+    sub = { level: 'essentiel', isLifetime: false, isComplet: false, isEssentielOrAbove: true, loading: false };
     const onSelect = vi.fn();
     render(<PricingGrid onSelect={onSelect} />);
-    fireEvent.click(screen.getByRole('switch'));
-    fireEvent.click(within(screen.getByTestId('plan-monthly')).getByRole('button'));
-    expect(onSelect).toHaveBeenCalledWith({ level: 'essentiel', offer: 'monthly' });
+    expect(cards()).toHaveLength(3);
+    for (const offer of OFFERS) fireEvent.click(within(screen.getByTestId(`plan-${offer}`)).getByRole('button'));
+    expect(onSelect.mock.calls.map((c) => c[0].level)).toEqual(['complet', 'complet', 'complet']);
   });
 
-  it('requiredLevel complet: starts on Complet and hides the Essentiel switch', () => {
-    render(<PricingGrid onSelect={() => {}} requiredLevel="complet" defaultLevel="essentiel" />);
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(priceText('monthly')).toBe('11,99 €');
-  });
-
-  it('a Complet user sees no Essentiel switch', () => {
-    sub = { level: 'complet', isLifetime: false, isComplet: true, isEssentielOrAbove: true, loading: false };
-    render(<PricingGrid onSelect={() => {}} />);
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByText('Sans traduction ? Essentiel, moins cher')).toBeNull();
+  it('busyOffer: its button spins and every button is disabled', () => {
+    render(<PricingGrid onSelect={() => {}} busyOffer="lifetime" />);
+    for (const offer of OFFERS) expect(within(screen.getByTestId(`plan-${offer}`)).getByRole('button')).toBeDisabled();
+    expect(within(screen.getByTestId('plan-lifetime')).queryByText('Choisir')).toBeNull();
   });
 
   it('a lifetime user only sees the active lifetime state', () => {
@@ -119,7 +124,6 @@ describe('PricingGrid', () => {
     render(<PricingGrid onSelect={() => {}} />);
     expect(screen.getByText('Accès à vie actif')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByTestId('plan-monthly')).toBeNull();
     expect(document.body.textContent).not.toMatch(/€/);
   });
@@ -134,7 +138,7 @@ describe('PricingGrid: plan recommended from the exam date', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  const highlighted = () => ['monthly', 'pass_3m'].filter((o) =>
+  const highlighted = () => ['monthly', 'pass_3m', 'lifetime'].filter((o) =>
     String(screen.getByTestId(`plan-${o}`).className).includes('border-2'));
 
   it('6 weeks away → the 3-month card is recommended, with the exam date', () => {
@@ -177,7 +181,7 @@ describe('PricingGrid: plan recommended from the exam date', () => {
     expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'monthly', recommended: 'yes' });
     fireEvent.click(within(screen.getByTestId('plan-pass_3m')).getByRole('button'));
     expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'pass_3m', recommended: 'no' });
-    fireEvent.click(screen.getByTestId('plan-lifetime'));
+    fireEvent.click(within(screen.getByTestId('plan-lifetime')).getByRole('button'));
     expect(trackMock).toHaveBeenLastCalledWith('plan_selected', { level: 'complet', offer: 'lifetime', recommended: 'no' });
   });
 });
@@ -185,7 +189,7 @@ describe('PricingGrid: plan recommended from the exam date', () => {
 describe('PricingGrid: withdrawal-right consent', () => {
   beforeEach(() => { sub = FREE; });
 
-  it('shows the consent once, above the cards and the lifetime banner, with a CGV link', () => {
+  it('shows the consent once, above the three cards, with a CGV link', () => {
     render(<PricingGrid onSelect={() => {}} />);
     const consent = screen.getByText("En achetant, vous demandez l'accès immédiat et renoncez à votre droit de rétractation de 14 jours.");
     expect(screen.getAllByText(/renoncez à votre droit de rétractation/)).toHaveLength(1);

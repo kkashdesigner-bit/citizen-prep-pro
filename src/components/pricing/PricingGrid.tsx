@@ -1,36 +1,28 @@
-import { useId, useState } from 'react';
-import { ArrowRight, Check, CreditCard, Gift, Infinity as InfinityIcon, Loader2 } from 'lucide-react';
+import { CreditCard, Infinity as InfinityIcon, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
-import { PRICES, formatEur, formatLongDate, type Level, type Offer } from '@/lib/pricing';
-import { daysUntilExam, recommendedOffer, type RecommendedOffer } from '@/lib/recommend';
-import { levelLabel } from '@/lib/subscriptionTiers';
+import { SOLD, formatEur, formatLongDate } from '@/lib/pricing';
+import { daysUntilExam, recommendedOffer } from '@/lib/recommend';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 import type { CheckoutOffer } from '@/lib/checkout';
 import ConsentNotice from '@/components/pricing/ConsentNotice';
 
-export type PlanSelection = { level: Level; offer: Offer };
+/** The offers sold on the grid. Only Complet is sold. */
+export type GridOffer = 'monthly' | 'pass_3m' | 'lifetime';
+export type PlanSelection = { level: 'complet'; offer: GridOffer };
 
-const CARD_OFFERS: RecommendedOffer[] = ['monthly', 'pass_3m'];
-
-/** What each level includes (i18n keys of features that exist today). */
-export const LEVEL_FEATURES: Record<Level, string[]> = {
-  complet: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.catTraining', 'pricing.feat.translation'],
-  essentiel: ['pricing.feat.unlimited', 'settings.feat.fullPath', 'pricing.feat.training', 'pricing.feat.progress'],
-};
+const CARDS: { offer: GridOffer; title: string; line: string }[] = [
+  { offer: 'monthly', title: 'pricing.monthly.title', line: 'pricing.monthly.line' },
+  { offer: 'pass_3m', title: 'pricing.pass3.title', line: 'pricing.pass3.line' },
+  { offer: 'lifetime', title: 'pricing.lifetime.title', line: 'pricing.lifetime.line' },
+];
 
 interface PricingGridProps {
   onSelect: (selection: PlanSelection) => void;
-  /** Level shown first (Complet unless said otherwise). */
-  defaultLevel?: Level;
-  /** Level the blocked feature needs: 'complet' hides the Essentiel switch. */
-  requiredLevel?: Level;
   /** Offer currently being processed: its button spins, all are disabled. */
   busyOffer?: CheckoutOffer | null;
   /** 'stack' keeps the cards in one column (narrow containers). */
@@ -41,17 +33,14 @@ interface PricingGridProps {
 }
 
 /**
- * Pricing v2 offer grid: Mensuel / Pass 3 mois for the
- * chosen level (Complet by default, Essentiel through the switch), plus the
- * lifetime banner. Display prices only — Stripe holds the real ones.
+ * Pricing grid: the three Complet offers (Mensuel, Pass 3 mois, À vie).
+ * Display prices come from SOLD — Stripe holds the real ones.
  */
 export default function PricingGrid({
-  onSelect, defaultLevel = 'complet', requiredLevel, busyOffer = null, layout = 'row', examDate = null, className,
+  onSelect, busyOffer = null, layout = 'row', examDate = null, className,
 }: PricingGridProps) {
   const { t, language } = useLanguage();
-  const { isComplet, isLifetime, loading } = useSubscription();
-  const switchId = useId();
-  const [level, setLevel] = useState<Level>(requiredLevel === 'complet' ? 'complet' : defaultLevel);
+  const { isLifetime, loading } = useSubscription();
 
   // Until access is known, show nothing rather than offers a lifetime owner
   // would briefly see.
@@ -71,9 +60,6 @@ export default function PricingGrid({
     );
   }
 
-  // Essentiel is never offered when the feature needs Complet, nor to a Complet user.
-  const showSwitch = requiredLevel !== 'complet' && !isComplet;
-  const shownLevel: Level = showSwitch ? level : 'complet';
   const busy = busyOffer !== null;
 
   // One highlighted card: the offer that fits the exam date when there is a
@@ -87,44 +73,20 @@ export default function PricingGrid({
     ? t('pricing.badge.recommended').replace('{date}', formatLongDate(new Date(ey, em - 1, ed), language))
     : t('pricing.badge.popular');
 
-  const select = (selection: PlanSelection) => {
-    const recommended = fromExam && selection.offer === highlight ? 'yes' : 'no';
-    track('plan_selected', { level: selection.level, offer: selection.offer, recommended });
-    onSelect(selection);
+  const select = (offer: GridOffer) => {
+    const recommended = fromExam && offer === highlight ? 'yes' : 'no';
+    track('plan_selected', { level: 'complet', offer, recommended });
+    onSelect({ level: 'complet', offer });
   };
-
-  const price = (cents: number) => formatEur(cents, language);
 
   return (
     <div className={cn('space-y-4', className)}>
-      <div className="flex flex-col items-center gap-2 text-center">
-        <p className="text-sm font-bold text-slate-900">{levelLabel(t, shownLevel)}</p>
-        <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1">
-          {LEVEL_FEATURES[shownLevel].map((key) => (
-            <li key={key} className="flex items-center gap-1 text-xs text-slate-600">
-              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              {t(key)}
-            </li>
-          ))}
-        </ul>
-        {showSwitch && (
-          <div className="mt-1 flex items-center gap-2">
-            <Switch
-              id={switchId}
-              checked={level === 'essentiel'}
-              onCheckedChange={(on) => setLevel(on ? 'essentiel' : 'complet')}
-            />
-            <Label htmlFor={switchId} className="cursor-pointer text-xs font-semibold text-slate-600">
-              {t('pricing.switch')}
-            </Label>
-          </div>
-        )}
-      </div>
+      <p className="text-center text-sm font-bold text-slate-900">{t('pricing.allIncluded')}</p>
 
       <ConsentNotice className="text-center text-slate-500" />
 
-      <div className={cn('grid gap-4 pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2')}>
-        {CARD_OFFERS.map((offer) => {
+      <div className={cn('grid gap-4 pt-2', layout === 'stack' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3')}>
+        {CARDS.map(({ offer, title, line }) => {
           const highlighted = offer === highlight;
           return (
             <Card
@@ -143,27 +105,18 @@ export default function PricingGrid({
                   {badgeText}
                 </Badge>
               )}
-              <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500">{t(`pricing.offer.${offer}`)}</p>
+              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                {offer === 'lifetime' && <InfinityIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                {t(title)}
+              </p>
               <div className="mt-2 flex items-baseline gap-1">
-                <span data-testid="price" className="text-3xl font-black text-slate-900">{price(PRICES[shownLevel][offer])}</span>
+                <span data-testid="price" className="text-3xl font-black text-slate-900">{formatEur(SOLD[offer], language)}</span>
                 {offer === 'monthly' && <span className="text-sm font-semibold text-slate-500">{t('pricing.period.month')}</span>}
               </div>
-              <div className="mt-2 mb-4 flex-1 space-y-1 text-xs text-slate-600">
-                {offer === 'monthly' ? (
-                  <>
-                    <p>{t('pricing.monthly.note')}</p>
-                    <p className="flex items-center gap-1 font-semibold text-emerald-700">
-                      <Gift className="h-3.5 w-3.5 shrink-0" />
-                      {t('pricing.trial')}
-                    </p>
-                  </>
-                ) : (
-                  <p>{t('pricing.pass.oneTime')}</p>
-                )}
-              </div>
+              <p className="mt-2 mb-4 flex-1 text-xs text-slate-600">{t(line)}</p>
               <Button
                 disabled={busy}
-                onClick={() => select({ level: shownLevel, offer })}
+                onClick={() => select(offer)}
                 className={cn(
                   'h-11 w-full rounded-xl font-bold',
                   highlighted ? 'bg-[#0055A4] text-white hover:bg-[#1B6ED6]' : 'bg-slate-900 text-white hover:bg-slate-800',
@@ -175,20 +128,6 @@ export default function PricingGrid({
           );
         })}
       </div>
-
-      <button
-        type="button"
-        data-testid="plan-lifetime"
-        disabled={busy}
-        onClick={() => select({ level: 'complet', offer: 'lifetime' })}
-        className="flex w-full items-center gap-3 rounded-2xl bg-slate-900 px-5 py-4 text-start text-white shadow-lg transition-colors hover:bg-slate-800 disabled:opacity-60"
-      >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10">
-          {busyOffer === 'lifetime' ? <Loader2 className="h-4 w-4 animate-spin" /> : <InfinityIcon className="h-4 w-4" />}
-        </span>
-        <span className="flex-1 text-sm font-bold">{t('pricing.lifetime.banner')}</span>
-        <ArrowRight className="h-4 w-4 shrink-0 rtl:rotate-180" />
-      </button>
 
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
         <p className="text-xs text-slate-500">{t('pricing.ttc')}</p>

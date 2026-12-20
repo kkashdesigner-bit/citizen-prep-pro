@@ -26,19 +26,13 @@ import { settingsTab } from '@/lib/settingsTabs';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
-import { changePlan, openPortal, cancelSubscription, formatPeriodEnd, type PlanTier } from '@/lib/billing';
-import { levelLabel } from '@/lib/subscriptionTiers';
-import { PRICES, formatEur, type Level } from '@/lib/pricing';
-
-/** change_plan (stripe-portal) still speaks in legacy tier names. */
-const TIER_OF_LEVEL: Record<Level, PlanTier> = { essentiel: 'standard', complet: 'premium' };
-const LEVEL_OF_TIER: Record<PlanTier, Level> = { standard: 'essentiel', premium: 'complet' };
+import { openPortal, cancelSubscription, formatPeriodEnd } from '@/lib/billing';
 
 export default function SettingsPage() {
     const navigate = useNavigate();
     const { user, displayName, avatarUrl } = useAuth();
     const { profile, loading: profileLoading, saveProfile } = useUserProfile();
-    const { level, isPremium, loading: subLoading, refresh: refreshTier } = useSubscription();
+    const { level, isPremium, loading: subLoading } = useSubscription();
     const { busyOffer, choose } = usePlanCheckout();
     const { t, language } = useLanguage();
     const [searchParams, setSearchParams] = useSearchParams();
@@ -85,8 +79,6 @@ export default function SettingsPage() {
     const [periodEnd, setPeriodEnd] = useState<string | null>(null);
     const [trialEnd, setTrialEnd] = useState<string | null>(null);
     const [noCustomer, setNoCustomer] = useState(false);
-    const [changeTarget, setChangeTarget] = useState<PlanTier | null>(null);
-    const [changing, setChanging] = useState(false);
     /* ── Monthly vs pass (one shared rule) + stripe-portal billing details for a subscriber ── */
     const { kind, billing } = useAccessKind({ billing: true });
 
@@ -100,14 +92,6 @@ export default function SettingsPage() {
         setPeriodEnd(formatPeriodEnd(billing.current_period_end, language));
         setTrialEnd(billing.status === 'trialing' ? formatPeriodEnd(billing.trial_end, language) : null);
     }, [billing, language]);
-
-    /* ── ?change=standard|premium (from a paywall) opens the change-plan confirmation (monthly only) ── */
-    useEffect(() => {
-        const wanted = searchParams.get('change');
-        if ((wanted === 'standard' || wanted === 'premium') && kind === 'monthly' && LEVEL_OF_TIER[wanted] !== level) {
-            setChangeTarget(wanted);
-        }
-    }, [searchParams, kind, level]);
 
     /* ═══════ Handlers ═══════ */
 
@@ -189,25 +173,6 @@ export default function SettingsPage() {
         } else {
             toast.error(t('settings.billing.portalError'));
         }
-    };
-
-    /** Switch Standard <-> Premium on the existing subscription, then wait for the webhook. */
-    const handleChangePlan = async () => {
-        if (!changeTarget) return;
-        setChanging(true);
-        const res = await changePlan(changeTarget);
-        if (res.ok) {
-            toast.success(t('settings.change.success').replace('{plan}', levelLabel(t, LEVEL_OF_TIER[changeTarget])));
-            setChangeTarget(null);
-            // The webhook writes the new tier: re-read it a few times.
-            for (let i = 0; i < 5; i++) {
-                await new Promise(r => setTimeout(r, 2000));
-                refreshTier();
-            }
-        } else {
-            toast.error(t(`settings.change.error.${'code' in res ? res.code : 'error'}`));
-        }
-        setChanging(false);
     };
 
     const handleCancelSubscription = async () => {
@@ -430,7 +395,6 @@ export default function SettingsPage() {
                                         billingLoading={billingLoading}
                                         onManage={handleManageBilling}
                                         onCancel={() => setShowCancelDialog(true)}
-                                        onChangePlan={(target) => setChangeTarget(TIER_OF_LEVEL[target])}
                                         onCheckout={choose}
                                         busyOffer={busyOffer}
                                         noCustomer={noCustomer}
@@ -448,36 +412,6 @@ export default function SettingsPage() {
                     </motion.div>
                 </div>
             </main>
-
-            {/* Change Plan Confirmation Dialog */}
-            <AlertDialog open={!!changeTarget} onOpenChange={(open) => { if (!open && !changing) setChangeTarget(null); }}>
-                <AlertDialogContent className="bg-[var(--dash-card)] border-[var(--dash-card-border)] rounded-2xl max-w-md">
-                    <AlertDialogHeader>
-                        <AlertDialogTitle className="text-[var(--dash-text)] text-lg">
-                            {changeTarget ? t('settings.change.title').replace('{plan}', levelLabel(t, LEVEL_OF_TIER[changeTarget])) : ''}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription className="text-[var(--dash-text-muted)] text-sm space-y-2">
-                            {changeTarget && (
-                                <span className="block font-semibold text-[var(--dash-text)]">
-                                    {t('settings.change.newPrice').replace('{price}', formatEur(PRICES[LEVEL_OF_TIER[changeTarget]].monthly, language))}
-                                </span>
-                            )}
-                            <span className="block">{t('settings.change.prorata')}</span>
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter className="gap-2">
-                        <AlertDialogCancel disabled={changing} className="border-[var(--dash-card-border)] text-[var(--dash-text)] rounded-xl font-bold">
-                            {t('settings.change.keep')}
-                        </AlertDialogCancel>
-                        <AlertDialogAction onClick={(e) => { e.preventDefault(); handleChangePlan(); }} disabled={changing}
-                            className="bg-[#0055A4] hover:bg-[#1B6ED6] text-white rounded-xl font-bold gap-2"
-                        >
-                            {changing && <Loader2 className="h-4 w-4 animate-spin" />}
-                            {t('settings.change.confirm')}
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
 
             {/* Cancel Subscription Confirmation Dialog */}
             <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
