@@ -27,7 +27,7 @@ const classes = [
 ];
 const lesson = {
   class_number: 2, title: 'Classe Deux', description: '', estimated_minutes: 5,
-  content_markdown: 'SECRET LESSON BODY', questions: [],
+  content_markdown: 'LESSON BODY', questions: [],
 };
 
 function renderAt(id: string) {
@@ -54,7 +54,7 @@ describe('ClassDetailPage access', () => {
     renderAt(C2);
     expect(await screen.findByTestId('gate')).toBeInTheDocument();
     expect(useClassDetailMock.mock.calls.every(([id]) => !id)).toBe(true);
-    expect(screen.queryByText(/SECRET LESSON BODY/)).toBeNull();
+    expect(screen.queryByText(/LESSON BODY/)).toBeNull();
   });
 
   it('free + id outside the path → gate only', async () => {
@@ -74,7 +74,7 @@ describe('ClassDetailPage access', () => {
     mockTier = 'standard';
     renderAt(C2);
     expect(await screen.findByTestId('gate')).toBeInTheDocument();
-    expect(screen.queryByText(/SECRET LESSON BODY/)).toBeNull();
+    expect(screen.queryByText(/LESSON BODY/)).toBeNull();
   });
 
   it.each(['premium', 'lifetime'] as const)('%s → lesson loads', async (tier) => {
