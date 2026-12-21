@@ -6,6 +6,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
 import { SOLD, formatEur, formatLongDate } from '@/lib/pricing';
 import { daysUntilExam, recommendedOffer } from '@/lib/recommend';
+import { normalizeExamDate } from '@/lib/examDateParse';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 import type { CheckoutOffer } from '@/lib/checkout';
@@ -68,7 +69,7 @@ export default function PricingGrid({
   const days = daysUntilExam(examDate, today);
   const fromExam = days !== null && days >= 0;
   const highlight = recommendedOffer(examDate, today);
-  const [ey, em, ed] = fromExam ? examDate.split('-').map(Number) : [];
+  const [ey, em, ed] = fromExam ? normalizeExamDate(examDate)!.split('-').map(Number) : [];
   const badgeText = fromExam
     ? t('pricing.badge.recommended').replace('{date}', formatLongDate(new Date(ey, em - 1, ed), language))
     : t('pricing.badge.popular');

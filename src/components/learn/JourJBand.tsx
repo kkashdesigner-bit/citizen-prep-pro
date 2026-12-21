@@ -6,6 +6,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import AccessChip from '@/components/AccessChip';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import { scheduledEnd } from '@/lib/billing';
+import { normalizeExamDate } from '@/lib/examDateParse';
 
 interface JourJBandProps {
   /** ISO date (yyyy-mm-dd) from user_profile.exam_date, or null if not set */
@@ -52,7 +53,8 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const exam = examDate ? new Date(`${examDate}T00:00:00`) : null;
+  const readable = normalizeExamDate(examDate);
+  const exam = readable ? new Date(`${readable}T00:00:00`) : null;
   const days = exam ? Math.round((exam.getTime() - today.getTime()) / 86400000) : null;
   const hasFutureDate = days !== null && days >= 0;
   const dateLabel = exam && hasFutureDate

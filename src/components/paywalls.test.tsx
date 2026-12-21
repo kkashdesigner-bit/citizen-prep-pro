@@ -117,6 +117,18 @@ describe('paywalls pass the exam date to the pricing grid', () => {
   });
   afterEach(() => { vi.useRealTimers(); profileMock = null; });
 
+  it('SubscriptionGate reads a day-first date and shows no NaN for an unreadable one', () => {
+    profileMock = { exam_date: '30/01/2027' };
+    const { unmount } = render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
+    expect(screen.getByText('pricing.badge.recommended')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/NaN/);
+    unmount();
+    profileMock = { exam_date: 'mars 2027' };
+    render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
+    expect(screen.getByText('pricing.badge.popular')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/NaN/);
+  });
+
   it('SubscriptionGate recommends from the profile exam date', () => {
     render(<MemoryRouter><SubscriptionGate open onOpenChange={() => {}} requiredTier="standard" /></MemoryRouter>);
     expect(screen.getByText('pricing.badge.recommended')).toBeInTheDocument();

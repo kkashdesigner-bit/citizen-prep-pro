@@ -11,6 +11,7 @@ import { SETTINGS_CANCEL_PATH } from '@/lib/settingsTabs';
 import type { AccessKind } from '@/hooks/useAccessKind';
 import type { CheckoutOffer, CheckoutSelection } from '@/lib/checkout';
 import ConsentNotice from '@/components/pricing/ConsentNotice';
+import { normalizeExamDate } from '@/lib/examDateParse';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** "Ending soon" window: the one-month extension is offered from here on. */
@@ -124,7 +125,8 @@ export default function AccessChip({
   if (leftMs <= 0) return plain;
 
   const endingSoon = leftMs <= ENDING_SOON_DAYS * DAY_MS;
-  const exam = examDate ? new Date(`${examDate}T00:00:00`) : null;
+  const readable = normalizeExamDate(examDate);
+  const exam = readable ? new Date(`${readable}T00:00:00`) : null;
   const examKnown = !!exam && !Number.isNaN(exam.getTime()) && exam.getTime() > now;
   const endsBeforeExam = examKnown && accessUntil.getTime() < exam.getTime();
   if (!endsBeforeExam && !endingSoon) return plain;

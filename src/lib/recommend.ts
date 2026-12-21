@@ -1,3 +1,4 @@
+import { normalizeExamDate } from './examDateParse';
 /** Offers a card can recommend. */
 export type RecommendedOffer = 'monthly' | 'pass_3m';
 
@@ -15,9 +16,10 @@ function parisTodayUtc(today: Date): number {
   return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
 }
 
-/** 'yyyy-mm-dd' as a UTC-midnight timestamp, or null when it is not a real date. */
-function parseDay(value: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+/** A stored exam date as a UTC-midnight timestamp, or null when it is not a real date. */
+function parseDay(raw: string): number | null {
+  const value = normalizeExamDate(raw);
+  const m = value ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
   const ts = Date.UTC(y, mo, d);

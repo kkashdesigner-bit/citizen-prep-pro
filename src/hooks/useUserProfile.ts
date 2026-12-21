@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { normalizeExamDate } from '@/lib/examDateParse';
 
 export type GoalType = 'naturalisation' | 'carte_resident' | 'csp';
 export type LevelType = 'beginner' | 'intermediate' | 'advanced';
@@ -31,6 +32,11 @@ export const GOAL_LABELS: Record<GoalType, string> = {
   csp: 'Carte de Séjour Pluriannuelle (CSP)'
 };
 
+/** exam_date is free text in the database: expose it as yyyy-mm-dd, or null when unreadable. */
+function withReadableExamDate(p: UserProfile): UserProfile {
+  return { ...p, exam_date: normalizeExamDate(p.exam_date) };
+}
+
 export function useUserProfile() {
   const { user, loading: authLoading } = useAuth();
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -43,7 +49,7 @@ export function useUserProfile() {
       .select('*')
       .eq('user_id', user.id)
       .maybeSingle();
-    setProfile((data as UserProfile) || null);
+    setProfile(data ? withReadableExamDate(data as UserProfile) : null);
     setLoading(false);
   }, [user]);
 
@@ -75,7 +81,7 @@ export function useUserProfile() {
           .select()
           .single();
     if (error || !data) return false;
-    setProfile(data as unknown as UserProfile);
+    setProfile(withReadableExamDate(data as unknown as UserProfile));
     return true;
   }, [user]);
 

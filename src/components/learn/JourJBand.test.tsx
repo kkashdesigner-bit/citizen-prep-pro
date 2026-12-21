@@ -97,3 +97,18 @@ describe('JourJBand: the access chip', () => {
     expect(p.cancelPending).toBe(false);
   });
 });
+
+describe('JourJBand: stored dates in other formats', () => {
+  const onSaveDate = vi.fn(async (_d: string | null) => {});
+  it.each(['mars 2027', '', 'abc'])('unreadable %j: no NaN, behaves as no date', (raw) => {
+    const { container } = render(<JourJBand examDate={raw} readiness={null} onSaveDate={onSaveDate} />);
+    expect(container.textContent).not.toMatch(/NaN|Invalid Date/);
+  });
+  it('a day-first date still shows the countdown', () => {
+    const d = new Date(); d.setDate(d.getDate() + 40);
+    const raw = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    const { container } = render(<JourJBand examDate={raw} readiness={null} onSaveDate={onSaveDate} />);
+    expect(container.textContent).toMatch(/J[−-]40/);
+    expect(container.textContent).not.toMatch(/NaN/);
+  });
+});

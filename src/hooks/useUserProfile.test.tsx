@@ -53,4 +53,13 @@ describe('useUserProfile.saveProfile', () => {
     await act(async () => { ok = await result.current.saveProfile({ exam_date: '2027-03-15' }); });
     expect(ok).toBe(false);
   });
+
+  it('reads the stored exam date into yyyy-mm-dd, or null when unreadable', async () => {
+    for (const [raw, want] of [['15/03/2027', '2027-03-15'], ['2027-3-5', '2027-03-05'], ['mars 2027', null], ['', null]] as const) {
+      existing = { id: 'p1', exam_date: raw };
+      const { result } = renderHook(() => useUserProfile());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.profile?.exam_date ?? null).toBe(want);
+    }
+  });
 });

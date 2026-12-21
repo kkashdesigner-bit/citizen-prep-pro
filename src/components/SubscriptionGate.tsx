@@ -7,6 +7,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { track } from '@/lib/analytics';
+import { normalizeExamDate } from '@/lib/examDateParse';
 
 /** Which blocked feature opened the gate — drives a benefit-specific pitch. */
 export type GateContext = 'exam_limit' | 'category_training' | 'revision' | 'classes';
@@ -44,10 +45,11 @@ const SubscriptionGate = forwardRef<HTMLDivElement, SubscriptionGateProps>(
 
     // Honest urgency: the user's own prefecture date, never a manufactured clock.
     const examDays = (() => {
-      if (!profile?.exam_date) return null;
+      const readable = normalizeExamDate(profile?.exam_date);
+      if (!readable) return null;
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const exam = new Date(`${profile.exam_date}T00:00:00`);
+      const exam = new Date(`${readable}T00:00:00`);
       const d = Math.round((exam.getTime() - today.getTime()) / 86400000);
       return d > 0 ? d : null;
     })();

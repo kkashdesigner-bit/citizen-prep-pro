@@ -44,3 +44,18 @@ describe('recommendedOffer', () => {
     expect(daysUntilExam('2027-07-02', new Date('2027-07-01T22:30:00Z'))).toBe(0);
   });
 });
+
+describe('recommendedOffer: stored dates in other formats', () => {
+  const today = new Date('2027-01-10T11:00:00Z');
+  it('day-first and short forms are read', () => {
+    expect(recommendedOffer('30/01/2027', today)).toBe('monthly');
+    expect(recommendedOffer('2027-1-30', today)).toBe('monthly');
+    expect(daysUntilExam('30/01/2027', today)).toBe(20);
+  });
+  it('unreadable values count as no date', () => {
+    for (const raw of ['mars 2027', '', '2027-02-31']) {
+      expect(daysUntilExam(raw, today)).toBeNull();
+      expect(recommendedOffer(raw, today)).toBe('pass_3m');
+    }
+  });
+});

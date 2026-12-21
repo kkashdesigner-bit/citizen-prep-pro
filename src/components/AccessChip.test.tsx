@@ -76,6 +76,19 @@ describe('AccessChip', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it.each(['mars 2027', '', '31/02/2027'])('unreadable exam date %j: plain "until" state, no warning', (raw) => {
+    sub = paid('essentiel', '2027-03-15T12:00:00Z');
+    const { container } = render(<AccessChip kind="pass" examDate={raw} />);
+    expect(screen.getByText("Accès jusqu'au 15 mars 2027")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/NaN|Invalid/);
+  });
+
+  it('day-first exam date after the pass end: still warns', () => {
+    sub = paid('essentiel', '2027-03-15T12:00:00Z');
+    render(<AccessChip kind="pass" examDate="20/05/2027" />);
+    expect(screen.getByText(/access.chip.endsBeforeExam|se termine avant votre examen/)).toBeInTheDocument();
+  });
+
   it('no exam date: plain "until" state', () => {
     sub = paid('essentiel', '2027-03-15T12:00:00Z');
     render(<AccessChip kind="pass" examDate={null} />);
