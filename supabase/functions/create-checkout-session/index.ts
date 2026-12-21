@@ -58,11 +58,6 @@ serve(async (req) => {
         if (error || !data) throw new Error(`listGrants: ${JSON.stringify(error)}`);
         return data as GrantRow[];
       },
-      async getExamDate(userId) {
-        const { data, error } = await supabase.from('user_profile').select('exam_date').eq('user_id', userId).maybeSingle();
-        if (error) throw new Error(`getExamDate: ${JSON.stringify(error)}`);
-        return typeof data?.exam_date === 'string' ? data.exam_date : null;
-      },
       async getProfile(userId) {
         const { data, error } = await supabase
           .from('profiles')
@@ -101,8 +96,7 @@ serve(async (req) => {
         return v ? v : null;
       },
       async createSession(p) {
-        // Built and tested in handler.ts (stripeSessionBody). No cancel_at here: the
-        // webhook applies metadata.gocivique_cancel_at with subscriptions.update.
+        // Built and tested in handler.ts (stripeSessionBody).
         // deno-lint-ignore no-explicit-any
         const session = await stripe.checkout.sessions.create(stripeSessionBody(p) as any);
         if (!session.url) throw new Error('Stripe returned no checkout URL');

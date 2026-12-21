@@ -1,6 +1,5 @@
 import { eq, is } from '../_test/assert.ts';
 import {
-  examCancelAt,
   levelFromLegacyTier,
   lifetimeCreditCents,
   passEnd,
@@ -73,30 +72,6 @@ Deno.test('passStart stacks after existing same-level access', () => {
   is(passStart(now, d('2026-11-01T00:00:00Z')).getTime(), now.getTime());
 });
 
-Deno.test('examCancelAt: midnight Paris the day after the exam, DST aware', () => {
-  const now = d('2026-12-20T10:00:00Z');
-  is(examCancelAt('2027-02-04', now), Date.UTC(2027, 1, 4, 23, 0, 0) / 1000, 'winter UTC+1');
-  is(examCancelAt('2027-07-10', now), Date.UTC(2027, 6, 10, 22, 0, 0) / 1000, 'summer UTC+2');
-  is(examCancelAt('2027-03-27', now), Date.UTC(2027, 2, 27, 23, 0, 0) / 1000, 'eve of spring-forward');
-  is(examCancelAt('2027-03-28', now), Date.UTC(2027, 2, 28, 22, 0, 0) / 1000, 'spring-forward day');
-  is(examCancelAt('2027-10-30', now), Date.UTC(2027, 9, 30, 22, 0, 0) / 1000, 'eve of fall-back');
-  is(examCancelAt('2026-12-31', now), Date.UTC(2026, 11, 31, 23, 0, 0) / 1000, 'year rollover');
-});
-
-Deno.test('examCancelAt returns null for today, past, missing or invalid dates', () => {
-  const now = d('2026-12-20T10:00:00Z');
-  is(examCancelAt('2026-12-20', now), null, 'today');
-  is(examCancelAt('2026-12-19', now), null, 'yesterday');
-  is(examCancelAt(null, now), null);
-  is(examCancelAt('', now), null);
-  is(examCancelAt('unknown', now), null);
-  is(examCancelAt('2027-02-30', now), null, 'impossible date');
-  is(examCancelAt('2027-2-4', now), null, 'not zero padded');
-  is(examCancelAt('2027-02-04T00:00', now), null, 'extra text');
-  is(examCancelAt('2026-12-21', d('2026-12-20T23:30:00Z')), null, 'already Dec 21 in Paris');
-  is(examCancelAt('2026-12-21', d('2026-12-20T22:59:00Z')), Date.UTC(2026, 11, 21, 23) / 1000, 'still Dec 20 in Paris');
-});
-
 Deno.test('passUpgradeCents prorates the price gap by remaining days, minimum 100', () => {
   const now = d('2027-01-01T00:00:00Z');
   const row = (offer: 'pass_3m' | 'pass_exam' | 'extension', total: number, left: number) => ({
@@ -148,13 +123,6 @@ Deno.test('priceEnvVar names the Stripe price id env var for each level and offe
   let threw = false;
   try { priceEnvVar(null, 'monthly'); } catch { threw = true; }
   is(threw, true, 'null level + monthly throws');
-});
-
-Deno.test('examCancelAt: summer "today" boundary and fall-back day', () => {
-  is(examCancelAt('2027-07-10', d('2027-07-09T22:30:00Z')), null, 'already Jul 10 in Paris (UTC+2)');
-  is(examCancelAt('2027-07-10', d('2027-07-09T21:59:00Z')), Date.UTC(2027, 6, 10, 22) / 1000, 'still Jul 9 in Paris');
-  is(examCancelAt('2027-10-31', d('2027-10-01T00:00:00Z')), Date.UTC(2027, 9, 31, 23) / 1000, 'fall-back day');
-  is(examCancelAt('2027-02-04', new Date(NaN)), null, 'invalid now');
 });
 
 Deno.test('passStart(now, now) returns an equal but new Date', () => {

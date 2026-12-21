@@ -593,9 +593,6 @@ export function disputeStatusOf(statuses: string[], disputed: boolean): string |
   return statuses[0];
 }
 
-/** Subscription metadata marker: gocivique_cancel_at was applied once; never re-applied. */
-export const CANCEL_AT_APPLIED = 'gocivique_cancel_at_applied';
-
 /** Subscription metadata flag: the subscription ends with its current period (set by the webhook). */
 export const ENDS_WITH_PERIOD = 'gocivique_ends_with_period';
 
@@ -691,7 +688,6 @@ export function referralRewardPlan(input: {
 
 export type ReferralPushDecision =
   | { kind: 'push'; subscriptionId: string; from: number; trialEnd: number; already: boolean }
-  | { kind: 'nothing' }
   | { kind: 'grant' };
 
 /**
@@ -706,13 +702,11 @@ export type ReferralPushDecision =
  *    that end. With several, the one with the latest current_period_end (the one the
  *    person will keep paying longest; ties: first listed). Its next billing date
  *    moves one calendar month later: trial_end = passEnd(current_period_end, 'extension').
- *    An exam-date cancel_at after the period end does not stop the push: the
- *    subscription still ends at cancel_at.
- * 3. 'nothing': no eligible subscription, and a running complet monthly that would
- *    renew carries a cancel_at at or before its current period end: there is no next
- *    payment to move, so the person is owed nothing more.
- * 4. 'grant': anything else (no subscription, pass holders, essentiel, past_due,
- *    subscriptions ending with their period, unknown period end).
+ *    A cancel_at already on the subscription after the period end does not stop the
+ *    push, and the push never sends, changes or clears cancel_at.
+ * 3. 'grant' (a plain ledger month): anything else (no subscription, pass holders,
+ *    essentiel, past_due, subscriptions ending with their period, a cancel_at at or
+ *    before the period end, unknown period end).
  */
 export function referralPushDecision(subs: SubscriptionDetail[], map: PriceMap, referralId: string): ReferralPushDecision {
   for (const s of subs) {
@@ -720,7 +714,6 @@ export function referralPushDecision(subs: SubscriptionDetail[], map: PriceMap, 
     if (m) return { kind: 'push', subscriptionId: s.id, from: m.from, trialEnd: m.to, already: true };
   }
   let best: SubscriptionDetail | null = null;
-  let inPeriodCancel = false;
   for (const s of subs) {
     if (s.status !== 'active' && s.status !== 'trialing') continue;
     const hit = lookupPrice(s.priceId, s.productId, map);
@@ -728,15 +721,12 @@ export function referralPushDecision(subs: SubscriptionDetail[], map: PriceMap, 
     if (s.cancel_at_period_end || s.metadata?.[ENDS_WITH_PERIOD] === '1') continue;
     const end = s.current_period_end;
     if (typeof end !== 'number') continue;
-    if (typeof s.cancel_at === 'number' && s.cancel_at <= end) {
-      inPeriodCancel = true;
-      continue;
-    }
+    if (typeof s.cancel_at === 'number' && s.cancel_at <= end) continue; // will not renew
     if (!best || end > best.current_period_end!) best = s;
   }
   if (best) {
     const from = best.current_period_end!;
     return { kind: 'push', subscriptionId: best.id, from, trialEnd: passEnd(new Date(from * 1000), 'extension').getTime() / 1000, already: false };
   }
-  return inPeriodCancel ? { kind: 'nothing' } : { kind: 'grant' };
+  return { kind: 'grant' };
 }

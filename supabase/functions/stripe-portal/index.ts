@@ -35,8 +35,7 @@ serve(async (req) => {
 
     const body = await readJson<Record<string, unknown>>(req, 2_000);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(req, { error: 'Requête invalide' }, 400);
-    // Only action / tier / level / return_url are read; a client exam_date is ignored
-    // (sync_exam_date reads user_profile.exam_date itself).
+    // Only action / tier / level / return_url are read; anything else in the body is ignored.
     const { action, tier, level, return_url } = requestFromBody(body);
     const returnUrl = isAllowedReturnUrl(return_url) ? (return_url as string) : DEFAULT_RETURN_URL;
 
@@ -46,11 +45,10 @@ serve(async (req) => {
     const deps: PortalDeps = {
       config,
       prices: portalPricesFromEnv((n) => Deno.env.get(n), config),
-      now: () => new Date(),
       async getProfile(userId) {
         const { data, error } = await supabase
           .from('profiles')
-          .select('stripe_customer_id, subscription_tier, email, display_name')
+          .select('stripe_customer_id, subscription_tier')
           .eq('id', userId)
           .maybeSingle();
         if (error) throw new Error(`getProfile: ${JSON.stringify(error)}`);
@@ -60,11 +58,6 @@ serve(async (req) => {
         const { data, error } = await supabase.rpc('current_access', { p_user: userId });
         if (error) throw new Error(`current_access: ${JSON.stringify(error)}`);
         return oneAccessRow(data);
-      },
-      async getExamDate(userId) {
-        const { data, error } = await supabase.from('user_profile').select('exam_date').eq('user_id', userId).maybeSingle();
-        if (error) throw new Error(`getExamDate: ${JSON.stringify(error)}`);
-        return data?.exam_date ?? null; // parsed (strictly) by the handler
       },
       async listSubscriptions(customerId) {
         const out: PortalSub[] = [];
@@ -92,21 +85,9 @@ serve(async (req) => {
         return session.url;
       },
       async updateSubscription(subscriptionId, params) {
-        // sync_exam_date: { cancel_at: number | '' ('' clears it), proration_behavior: 'none',
-        //   metadata: { gocivique_cancel_at_applied: '1' } }, or the marker alone { metadata };
         // cancel: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } }.
         await stripe.subscriptions.update(subscriptionId, params as Stripe.SubscriptionUpdateParams);
       },
-      // Best effort, like stripe-webhook's sendEmail: the caller logs a failure.
-      async sendEmail(type, data) {
-        const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/send-email`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` },
-          body: JSON.stringify({ type, data }),
-        });
-        if (!res.ok) throw new Error(`send-email ${res.status}`);
-      },
-      log: (m) => console.error(m),
     };
 
     const result = await handlePortal({ userId: user.id, action, returnUrl, tier, level }, deps);

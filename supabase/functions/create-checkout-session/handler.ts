@@ -56,8 +56,6 @@ export interface SessionParams {
   userId: string;
   line: SessionLine;
   trialDays: number;
-  /** Unix seconds; subscription only. Sent as metadata, see stripeSessionBody. */
-  cancelAt: number | null;
   metadata: Metadata;
   successUrl: string;
   cancelUrl: string;
@@ -69,8 +67,6 @@ export interface CheckoutDeps {
   getCurrentAccess(userId: string): Promise<CurrentAccessRow>;
   /** The user's non-revoked access_grants rows. Throws on a DB error. */
   listGrants(userId: string): Promise<GrantRow[]>;
-  /** user_profile.exam_date ('YYYY-MM-DD') or null. Throws on a DB error. */
-  getExamDate(userId: string): Promise<string | null>;
   getProfile(userId: string): Promise<
     { stripe_customer_id: string | null; display_name: string | null; subscription_tier: string | null } | null
   >;
@@ -219,10 +215,8 @@ export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
     mode: 'subscription',
     subscription_data: {
       ...(p.trialDays === 3 ? { trial_period_days: 3 } : {}),
-      // Stripe Checkout's subscription_data does not accept cancel_at: never send it.
-      // The stripe-webhook reads gocivique_cancel_at and applies it with
-      // subscriptions.update once the subscription exists.
-      metadata: p.cancelAt === null ? p.metadata : { ...p.metadata, gocivique_cancel_at: String(p.cancelAt) },
+      // A monthly renews until the customer cancels: no cancel_at, no end-date metadata.
+      metadata: p.metadata,
     },
   };
 }
@@ -236,17 +230,15 @@ export async function createCheckout(
   const now = deps.now();
 
   // 1. Ledger state (DB errors throw → generic 500 in index.ts).
-  const [current, grants, examDate, profile] = await Promise.all([
+  const [current, grants, profile] = await Promise.all([
     deps.getCurrentAccess(user.id),
     deps.listGrants(user.id),
-    deps.getExamDate(user.id),
     deps.getProfile(user.id),
   ]);
   const dbState: CheckoutState = {
     userId: user.id,
     ...ledgerState(current, grants, now),
     legacyLifetime: profile?.subscription_tier === 'lifetime',
-    examDate,
     now,
     trialUsed: false,
     hasOpenStripeSubscription: false,
@@ -295,7 +287,6 @@ export async function createCheckout(
     userId: user.id,
     line,
     trialDays: decision.kind === 'subscription' ? decision.trialDays : 0,
-    cancelAt: decision.kind === 'subscription' ? decision.cancelAt : null,
     metadata: decision.metadata,
     successUrl: successUrlFor(input.returnUrl),
     cancelUrl: input.returnUrl,

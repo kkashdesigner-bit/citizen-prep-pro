@@ -1,7 +1,7 @@
 import { eq, is } from '../_test/assert.ts';
 import { DEFAULT_BILLING_CONFIG as CFG } from './billing.ts';
 import type { ExistingGrant, GrantRow, PriceMap, ReferralLite, SubscriptionDetail } from './grants.ts';
-import { CANCEL_AT_APPLIED, handleStripeEvent, type ProfileRow, type StripeEventLite, type WebhookDeps } from './handler.ts';
+import { handleStripeEvent, type ProfileRow, type StripeEventLite, type WebhookDeps } from './handler.ts';
 import { type LegacySyncDeps, runLegacySync } from './legacy_sync.ts';
 
 // ── In-memory fakes ──────────────────────────────────────────────
@@ -352,7 +352,7 @@ Deno.test('pass without the flag leaves subscriptions alone', async () => {
   eq(w.subUpdates, []);
 });
 
-Deno.test('a sub that already ends at an exam date after its period end is cut back to the period end', async () => {
+Deno.test('a sub that already has a cancel_at after its period end is cut back to the period end', async () => {
   const w = world({
     profiles: [profile('u1')],
     subs: { cus_u1: [sub('sub_a', 'active', 'price_ess_m', { cancel_at: unix('2027-03-01T00:00:00Z') }),
@@ -362,7 +362,7 @@ Deno.test('a sub that already ends at an exam date after its period end is cut b
     clover.paySession('cs_5b', { level: 'complet', offer: 'pass_3m', cancel_monthly_at_period_end: '1' })), deps(w))).status, 200);
   eq(w.subUpdates, [
     { id: 'sub_a', params: { cancel_at: unix('2027-01-20T10:00:00Z'), proration_behavior: 'none', metadata: { gocivique_ends_with_period: '1' } } },
-    // An in-period exam cancel_at stays, but gets the durable flag so stripe-portal never moves it.
+    // An in-period cancel_at stays, and gets the ends-with-period flag.
     { id: 'sub_b', params: { metadata: { gocivique_ends_with_period: '1' } } },
   ]);
 });
@@ -645,48 +645,56 @@ Deno.test('unpaid payment checkout grants nothing and is not an error', async ()
   is(w.grants.length, 0);
 });
 
-// ── subscriptions: gocivique_cancel_at / cancel_monthly_at_period_end ──
-const EXAM = String(unix('2027-02-15T23:00:00Z'));
-const APPLY = (at: number) => ({ cancel_at: at, proration_behavior: 'none', metadata: { gocivique_cancel_at_applied: '1' } });
+// ── subscriptions: no end date from the webhook; cancel_monthly_at_period_end ──
+// A monthly renews until the customer cancels. Subscriptions made by an earlier
+// checkout may still carry exam-date metadata: the webhook ignores it.
+const EXAM_META = { gocivique_cancel_at: String(unix('2027-01-10T23:00:00Z')), gocivique_exam_date: '2027-01-10' };
+const noCancelAtSent = (w: World) => w.subUpdates.every((u) => !('cancel_at' in u.params));
 
-Deno.test('gocivique_cancel_at applied on checkout.session.completed, then not again on subscription.created', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'trialing', 'price_ess_m', { metadata: { gocivique_cancel_at: EXAM } })] } });
+Deno.test('a user with an exam date: checkout.session.completed and subscription.created set no cancel_at', async () => {
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'trialing', 'price_ess_m', { metadata: { ...EXAM_META } })] } });
   is((await handleStripeEvent(evt('evt_20', 'checkout.session.completed', clover.subSession('cs_20', 'sub_1')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('evt_21', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
-  eq(w.subUpdates, [{ id: 'sub_1', params: APPLY(Number(EXAM)) }]);
+  eq(w.subUpdates, []);
+  eq(kinds(w), []);
+  is(w.subs.cus_u1[0].cancel_at, null);
   is(w.grants.length, 0, 'the grant comes from invoice.paid');
   eq(tierWrites(w), []);
 });
 
-Deno.test('gocivique_cancel_at applied on customer.subscription.created, then not again on checkout', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { metadata: { gocivique_cancel_at: EXAM } })] } });
-  is((await handleStripeEvent(evt('evt_22', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
-  is((await handleStripeEvent(evt('evt_23', 'checkout.session.completed', clover.subSession('cs_23', 'sub_1')), deps(w))).status, 200);
-  eq(w.subUpdates, [{ id: 'sub_1', params: APPLY(Number(EXAM)) }]);
+Deno.test('a user with an exam date: invoice.paid sets no cancel_at and grants the full period', async () => {
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { ...EXAM_META } })] } });
+  is((await handleStripeEvent(evt('evt_22', 'invoice.paid',
+    clover.invoice('in_22', 'sub_1', 'price_ess_m', 'prod_v2', '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('evt_23', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
+  eq(w.subUpdates, []);
+  eq(kinds(w), []);
+  is(w.subs.cus_u1[0].cancel_at, null);
+  eq(w.grants.map((g) => [g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.stripe_ref]),
+    [['essentiel', 'monthly', '2026-12-20T10:00:00.000Z', '2027-01-20T10:00:00.000Z', 'in_22']]);
 });
 
-Deno.test('customer.subscription.created after invoice.paid → exactly one subscriptions.update', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { gocivique_cancel_at: EXAM } })] } });
-  is((await handleStripeEvent(evt('evt_23a', 'invoice.paid',
-    clover.invoice('in_23', 'sub_1', 'price_ess_m', 'prod_v2', '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z')), deps(w))).status, 200);
-  is((await handleStripeEvent(evt('evt_23b', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
-  eq(w.subUpdates, [{ id: 'sub_1', params: APPLY(Number(EXAM)) }]);
-});
-
-Deno.test('gocivique_cancel_at is applied once ever: a resumed subscription (marker present) is not re-cut', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m',
-    { metadata: { gocivique_cancel_at: EXAM, gocivique_cancel_at_applied: '1' } })] } });
+Deno.test('a monthly invoice.paid after the exam date still writes a normal renewal grant', async () => {
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', {
+    metadata: { ...EXAM_META, gocivique_cancel_at_applied: '1' },
+    current_period_start: unix('2027-01-20T10:00:00Z'), current_period_end: unix('2027-02-20T10:00:00Z') })] } });
   is((await handleStripeEvent(evt('evt_24r', 'invoice.paid',
-    clover.invoice('in_24', 'sub_1', 'price_ess_m', 'prod_v2', '2027-01-20T10:00:00Z', '2027-02-20T10:00:00Z')), deps(w))).status, 200);
+    clover.invoice('in_24', 'sub_1', 'price_com_m', 'prod_v2', '2027-01-20T10:00:00Z', '2027-02-20T10:00:00Z', 1199)), deps(w))).status, 200);
   eq(w.subUpdates, []);
-  eq(iso(w.grants[0].ends_at), '2027-02-20T10:00:00.000Z', 'full period: the user resumed');
+  eq(kinds(w), []);
+  eq(w.grants.map((g) => [g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref]),
+    [['complet', 'monthly', '2027-01-20T10:00:00.000Z', '2027-02-20T10:00:00.000Z', 1199, 'in_24']]);
 });
 
-Deno.test('cancel_at_period_end already true → gocivique_cancel_at not applied', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m',
-    { cancel_at_period_end: true, metadata: { gocivique_cancel_at: EXAM } })] } });
-  is((await handleStripeEvent(evt('evt_24p', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
+Deno.test('a cancel_at Stripe already has is left as it is, and still caps the grant', async () => {
+  const at = unix('2027-01-10T23:00:00Z');
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { cancel_at: at })] } });
+  is((await handleStripeEvent(evt('evt_24c', 'invoice.paid',
+    clover.invoice('in_24c', 'sub_1', 'price_ess_m', 'prod_v2', '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('evt_24d', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
   eq(w.subUpdates, []);
+  is(w.subs.cus_u1[0].cancel_at, at);
+  eq(iso(w.grants[0].ends_at), '2027-01-10T23:00:00.000Z');
 });
 
 Deno.test('cancel_monthly_at_period_end in subscription metadata applied on checkout and subscription.created, once', async () => {
@@ -694,14 +702,6 @@ Deno.test('cancel_monthly_at_period_end in subscription metadata applied on chec
   is((await handleStripeEvent(evt('evt_24', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('evt_25', 'checkout.session.completed', clover.subSession('cs_25', 'sub_1')), deps(w))).status, 200);
   eq(w.subUpdates, [{ id: 'sub_1', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } }]);
-});
-
-Deno.test('a gocivique_cancel_at already in the past is not sent to Stripe; alert, event acknowledged', async () => {
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { gocivique_cancel_at: '1700000000' } })] } });
-  const r = await handleStripeEvent(evt('evt_26', 'customer.subscription.created', clover.subscription('sub_1')), deps(w));
-  is(r.status, 200);
-  eq(w.subUpdates, []);
-  eq(kinds(w), ['invalid_cancel_at']);
 });
 
 Deno.test('a subscription checkout by a lifetime owner is flagged, never granted', async () => {
@@ -717,16 +717,15 @@ Deno.test('a subscription checkout by a lifetime owner is flagged, never granted
 });
 
 // ── invoice.paid ────────────────────────────────────────────────
-Deno.test('out of order: invoice.paid before checkout.session.completed → one grant, cancel_at applied once', async () => {
-  const at = unix('2027-01-10T23:00:00Z');
-  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { gocivique_cancel_at: String(at) } })] } });
+Deno.test('out of order: invoice.paid before checkout.session.completed → one grant, no subscription update', async () => {
+  const w = world({ profiles: [profile('u1')], subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m', { metadata: { ...EXAM_META } })] } });
   const inv = clover.invoice('in_1', 'sub_1', 'price_ess_m', 'prod_v2', '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z');
   is((await handleStripeEvent(evt('evt_30', 'invoice.paid', inv), deps(w))).status, 200);
   is((await handleStripeEvent(evt('evt_31', 'checkout.session.completed', clover.subSession('cs_31', 'sub_1', { payment_status: 'paid' })), deps(w))).status, 200);
   is((await handleStripeEvent(evt('evt_32', 'customer.subscription.created', clover.subscription('sub_1')), deps(w))).status, 200);
   eq(w.grants.map((g) => [g.level, g.source, iso(g.starts_at), iso(g.ends_at), g.amount_cents, g.stripe_ref]),
-    [['essentiel', 'monthly', '2026-12-20T10:00:00.000Z', '2027-01-10T23:00:00.000Z', 799, 'in_1']]);
-  eq(w.subUpdates, [{ id: 'sub_1', params: APPLY(at) }]);
+    [['essentiel', 'monthly', '2026-12-20T10:00:00.000Z', '2027-01-20T10:00:00.000Z', 799, 'in_1']]);
+  eq(w.subUpdates, []);
 });
 
 Deno.test('two event ids for the same invoice → one grant', async () => {
@@ -1369,6 +1368,8 @@ Deno.test('push: monthly referred user → trial_end + 1 calendar month, recorde
     ['r1', 'complet', iso(NOW), '2027-01-20T10:00:00.000Z', 0, `referral:${RF1}:r1`, true],
   ]);
   eq(linkState(w), [['converted', iso(NOW), 'in_p1']]);
+  is(noCancelAtSent(w), true, 'the push never sends cancel_at');
+  is(w.subs.cus_u1[0].cancel_at, null);
 });
 
 Deno.test('push: monthly referrer → push on the referrer\'s subscription', async () => {
@@ -1387,13 +1388,16 @@ Deno.test('push: replays (same event, crash before "converted") → no second up
   is(rewards(w).length, 2);
 });
 
-Deno.test('push: exam cancel_at at/before the period end → nothing for that person; after it → push', async () => {
+Deno.test('push: a cancel_at already set at/before the period end → a plain grant for that person; after it → push', async () => {
   const w = refWorld({ subs: { cus_u1: [renewing('sub_1', { cancel_at: unix('2027-01-15T00:00:00Z') })] } });
   is((await handleStripeEvent(evt('e_p4', 'invoice.paid', comInvoice('in_p4')), deps(w))).status, 200);
-  eq([pushes(w), newRewards(w)], [[], ['r1']]);
+  eq([pushes(w), newRewards(w)], [[], ['u1', 'r1']]);
+  eq(w.subUpdates, []);
   const w2 = refWorld({ subs: { cus_u1: [renewing('sub_1', { cancel_at: unix('2027-03-15T00:00:00Z') })] } });
   is((await handleStripeEvent(evt('e_p5', 'invoice.paid', comInvoice('in_p5')), deps(w2))).status, 200);
   eq(pushes(w2).map((u) => u.id), ['sub_1']);
+  is(noCancelAtSent(w2), true);
+  is(w2.subs.cus_u1[0].cancel_at, unix('2027-03-15T00:00:00Z'), 'left as Stripe has it');
 });
 
 Deno.test('push: a subscription ending with its period (cancel_at_period_end) → grant instead', async () => {
@@ -1410,6 +1414,7 @@ Deno.test('push: refund before the referrer\'s pushed month starts → trial_end
     ['sub_r1', unix(Q), { [PUSH_KEY]: marker(P, Q) }],
     ['sub_r1', unix(P), { [PUSH_KEY]: tomb(P, Q) }],
   ]);
+  is(noCancelAtSent(w), true, 'neither the push nor the revert sends cancel_at');
   eq(w.referrals[0].referrer_push_sub, null);
   eq(rewards(w).map((r) => r[6]), [false, false]);
 });
@@ -1481,6 +1486,8 @@ Deno.test('stacked pushes: refund the first, then the second → the second mont
   is((await refundU2(w)).status, 200);
   eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), { [PUSH_KEY]: tomb(P, Q), [keyOf(RF2)]: tomb(P, PB) }]);
   eq(r1Rewards(w).map((r) => r[3]), [false, false]);
+  is(noCancelAtSent(w), true);
+  is(subR1(w).cancel_at, null);
 });
 
 Deno.test('stacked pushes: refund the second, then the first → the first month stays, then all back to P', async () => {
@@ -1493,6 +1500,40 @@ Deno.test('stacked pushes: refund the second, then the first → the first month
   is((await refundU1(w)).status, 200);
   eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), { [PUSH_KEY]: tomb(P, Q), [keyOf(RF2)]: tomb(Q, R) }]);
   eq(r1Rewards(w).map((r) => r[3]), [false, false]);
+  is(noCancelAtSent(w), true);
+  is(subR1(w).cancel_at, null);
+});
+
+const C = '2027-02-10T00:00:00Z'; // an old cancel_at between P and Q
+
+Deno.test('stacked case: a cancel_at C between P and Q cuts the first push; the second referral gives a grant, no second push', async () => {
+  const w = twoReferrals();
+  w.subs.cus_r1[0].cancel_at = unix(C);
+  is((await handleStripeEvent(evt('e_sc1', 'invoice.paid', comInvoice('in_1')), deps(w))).status, 200);
+  eq([subR1(w).current_period_end, pushes(w).map((u) => [u.id, u.params.trial_end])], [unix(C), [['sub_r1', unix(Q)]]], 'cut by Stripe');
+  is((await handleStripeEvent(evt('e_sc2', 'invoice.paid', inv2()), deps(w))).status, 200);
+  is(pushes(w).length, 1, 'no second push');
+  eq(r1Rewards(w).map((r) => [r[0], r[3]]), [[`referral:${RF1}:r1`, true], [`referral:${RF2}:r1`, true]]);
+  is(w.referrals[1].referrer_push_sub, null);
+  is(noCancelAtSent(w), true);
+  is(subR1(w).cancel_at, unix(C));
+});
+
+Deno.test('revert after a cut that Stripe reports as trial_end = C: the billing date goes back to P, not earlier', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })],
+    cus_r1: [renewing('sub_r1', { cancel_at: unix(C) })] }, piInvoices: { pi_cut: 'in_cut' } });
+  const d = deps(w);
+  const update = d.stripe.updateSubscription;
+  d.stripe.updateSubscription = async (id, params) => {
+    await update(id, params);
+    const s = w.subs.cus_r1[0];
+    if (params.trial_end !== undefined && s.cancel_at !== null && s.cancel_at < params.trial_end) s.trial_end = s.cancel_at;
+  };
+  is((await handleStripeEvent(evt('e_cut', 'invoice.paid', comInvoice('in_cut')), d)).status, 200);
+  eq([subR1(w).trial_end, subR1(w).current_period_end], [unix(C), unix(C)], 'Stripe reports the cut');
+  is((await handleStripeEvent(evt('e_cutr', 'charge.refunded', clover.charge('ch_cut', 'pi_cut')), d)).status, 200);
+  eq(pushes(w).map((u) => u.params.trial_end), [unix(Q), unix(P)]);
+  is(noCancelAtSent(w), true);
 });
 
 Deno.test('write-ahead: the push intent is recorded before the Stripe call', async () => {
@@ -1669,10 +1710,6 @@ Deno.test('a disputed charge is never rewarded even when its grant was written l
   eq([rewards(w), linkState(w)], [[], [['linked', null, null]]]);
 });
 
-Deno.test('CANCEL_AT_APPLIED written by the webhook is ≤ 40 characters', () => {
-  is(CANCEL_AT_APPLIED.length <= 40, true);
-});
-
 // ── push tombstones, subscription_update invoices, revert scope, disputes ──
 const deliverEmitted = async (w: World, tag: string) => {
   let i = 0;
@@ -1734,7 +1771,7 @@ Deno.test('a 0 € invoice on a canceled subscription writes no grant', async ()
   eq(w.grants.filter((g) => g.stripe_ref === 'in_c0'), []);
 });
 
-Deno.test('exam cancel_at between from and to: Stripe cuts the push invoice to cancel_at; still recognised, no grant', async () => {
+Deno.test('a cancel_at already set between from and to: Stripe cuts the push invoice to cancel_at; still recognised, no grant', async () => {
   const cut = '2027-02-10T00:00:00Z';
   const w = refWorld({ subs: { cus_u1: [renewing('sub_1', { cancel_at: unix(cut) })] } });
   is((await handleStripeEvent(evt('e_t6', 'invoice.paid', comInvoice('in_t6')), deps(w))).status, 200);
@@ -1744,6 +1781,8 @@ Deno.test('exam cancel_at between from and to: Stripe cuts the push invoice to c
   is(line.period.end, unix(cut));
   is((await handleStripeEvent(evt('e_t6i', 'invoice.paid', inv), deps(w))).status, 200);
   eq(liveZero(w), []);
+  is(noCancelAtSent(w), true);
+  is(w.subs.cus_u1[0].cancel_at, unix(cut), 'left as it was');
 });
 
 Deno.test('revert: a 0 € grant from another subscription inside the window is not revoked', async () => {
@@ -1846,6 +1885,8 @@ Deno.test('tombstone with a cancel_at cut: a later 0 € subscription_cycle rene
   w.subs.cus_u1[0].status = 'active';
   is((await handleStripeEvent(evt('e_c3n', 'invoice.paid', cycleZero('in_cyc3', 'sub_1', P, cut, 'cus_u1')), deps(w))).status, 200);
   eq(w.grants.filter((g) => g.stripe_ref === 'in_cyc3').map((g) => g.revoked_at), [null]);
+  is(noCancelAtSent(w), true, 'the revert restores the billing date only');
+  is(w.subs.cus_u1[0].cancel_at, unix(cut));
 });
 
 const LEGACY_START = unix('2026-06-01T00:00:00Z');

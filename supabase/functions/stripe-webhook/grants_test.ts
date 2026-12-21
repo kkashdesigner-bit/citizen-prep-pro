@@ -19,7 +19,6 @@ import {
   findPushMarker,
   pushTombstoneValue,
   pushMarkers,
-  CANCEL_AT_APPLIED,
   ENDS_WITH_PERIOD,
   parsePushMarker,
   pushMarkerValue,
@@ -519,9 +518,9 @@ Deno.test('push: already pushed for this referral → same push, marked already 
     { kind: 'push', subscriptionId: 'sub_1', from: unix('2027-01-31T10:00:00Z'), trialEnd: unix('2027-02-28T10:00:00Z'), already: true });
 });
 
-Deno.test('push: exam-date cancel_at at/before the period end → nothing; after it → push', () => {
-  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-31T10:00:00Z') })], PMAP, 'ref1').kind, 'nothing');
-  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-10T00:00:00Z') })], PMAP, 'ref1').kind, 'nothing');
+Deno.test('push: a cancel_at already set at/before the period end → grant; after it → push', () => {
+  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-31T10:00:00Z') })], PMAP, 'ref1'), { kind: 'grant' });
+  eq(referralPushDecision([rsub({ cancel_at: unix('2027-01-10T00:00:00Z') })], PMAP, 'ref1'), { kind: 'grant' });
   eq(referralPushDecision([rsub({ cancel_at: unix('2027-03-10T00:00:00Z') })], PMAP, 'ref1').kind, 'push');
 });
 
@@ -564,7 +563,7 @@ Deno.test('push: two subscriptions — an in-period cancel_at on one does not bl
   const ok = rsub({ id: 'sub_b', current_period_end: unix('2027-01-05T00:00:00Z') });
   const d = referralPushDecision([ending, ok], PMAP, 'ref1');
   eq([d.kind, d.kind === 'push' ? d.subscriptionId : null], ['push', 'sub_b']);
-  eq(referralPushDecision([ending, rsub({ id: 'sub_c', cancel_at_period_end: true })], PMAP, 'ref1').kind, 'nothing');
+  eq(referralPushDecision([ending, rsub({ id: 'sub_c', cancel_at_period_end: true })], PMAP, 'ref1'), { kind: 'grant' });
 });
 
 Deno.test('push: two eligible subscriptions → the one with the latest current_period_end', () => {
@@ -632,7 +631,7 @@ Deno.test('disputeBlocks: real disputes (open, under review, lost, unknown) bloc
 });
 
 Deno.test('every subscription metadata key the webhook writes is ≤ 40 characters', () => {
-  for (const k of [CANCEL_AT_APPLIED, ENDS_WITH_PERIOD, ...UUIDS.map(referralPushKey)]) is(k.length <= 40, true, k);
+  for (const k of [ENDS_WITH_PERIOD, ...UUIDS.map(referralPushKey)]) is(k.length <= 40, true, k);
 });
 
 Deno.test('isPushTrialInvoice: never a subscription_cycle / subscription_create invoice; the line must start at the push time (±60 s)', () => {

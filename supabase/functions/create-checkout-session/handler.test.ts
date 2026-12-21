@@ -36,7 +36,6 @@ interface W {
   profile: { stripe_customer_id: string | null; display_name: string | null; subscription_tier: string | null } | null;
   current: CurrentAccessRow;
   grants: GrantRow[];
-  examDate: string | null;
   customersByUser: Record<string, string>;
   subs: Record<string, SubscriptionLite[]>;
   env: Record<string, string>;
@@ -51,7 +50,7 @@ interface W {
 const w0 = (p: Partial<W> = {}): W => ({
   profile: { stripe_customer_id: null, display_name: 'Ana', subscription_tier: 'free' },
   current: { level: 'free', access_until: null, source: null },
-  grants: [], examDate: null, customersByUser: {}, subs: {}, env: { ...ENV },
+  grants: [], customersByUser: {}, subs: {}, env: { ...ENV },
   stripe: [], created: [], saved: [], sessions: [], envReads: [], ...p,
 });
 const ok = <T>(v: T) => Promise.resolve(v);
@@ -59,7 +58,6 @@ const deps = (w: W): CheckoutDeps => ({
   now: () => NOW,
   getCurrentAccess: () => ok(w.current),
   listGrants: () => ok(w.grants),
-  getExamDate: () => ok(w.examDate),
   getProfile: () => ok(w.profile),
   saveCustomerId: (_u, c) => { w.saved.push(c); return ok(undefined); },
   findCustomerByUserId: (u) => { w.stripe.push('customers.search'); return ok(w.customersByUser[u] ?? null); },
@@ -93,7 +91,7 @@ Deno.test('first subscription: new customer with metadata, 3-day trial, /success
   eq(w.created, ['cus_new0']);
   eq(w.saved, ['cus_new0']);
   const s = w.sessions[0];
-  eq([s.mode, s.line, s.trialDays, s.cancelAt, s.customerId, s.userId], ['subscription', { priceId: 'price_comp_m' }, 3, null, 'cus_new0', 'u1']);
+  eq([s.mode, s.line, s.trialDays, s.customerId, s.userId], ['subscription', { priceId: 'price_comp_m' }, 3, 'cus_new0', 'u1']);
   eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' });
   is(s.successUrl, 'https://gocivique.fr/success?session_id={CHECKOUT_SESSION_ID}');
   is(s.cancelUrl, RET);
@@ -262,10 +260,16 @@ Deno.test('ledger-only errors (has_pass, nothing_to_upgrade) make no Stripe call
   eq([w.stripe, f.stripe], [[], []]);
 });
 
-Deno.test('monthly with a future exam date carries the cancel time; no customer is created before the decision', async () => {
-  const w = w0({ examDate: '2027-02-04' });
-  is((await run(w, { level: 'essentiel', offer: 'monthly' })).status, 200);
-  is(typeof w.sessions[0].cancelAt, 'number');
+Deno.test('a user with an exam date: checkout sets no cancel_at and adds no exam metadata; no customer is created before the decision', async () => {
+  const w = w0();
+  is((await run(w, { level: 'essentiel', offer: 'monthly', exam_date: '2027-02-04' })).status, 200);
+  const body = stripeSessionBody(w.sessions[0]);
+  const subData = body.subscription_data as Record<string, unknown>;
+  is('cancel_at' in subData, false);
+  is('cancel_at' in body, false);
+  const metas = [body.metadata, subData.metadata] as Record<string, string>[];
+  for (const m of metas) eq(Object.keys(m).filter((k) => k.includes('exam')), [], JSON.stringify(m));
+  eq(subData.metadata, w.sessions[0].metadata);
   eq(w.stripe, ['customers.search', 'customers.create', 'checkout.sessions.create']);
 });
 
@@ -393,14 +397,14 @@ Deno.test('ledgerState rejects unknown levels, sources and dates instead of gues
 
 // ---- stripeSessionBody -------------------------------------------------------
 
-const base: Omit<SessionParams, 'mode' | 'line' | 'trialDays' | 'cancelAt' | 'metadata'> = {
+const base: Omit<SessionParams, 'mode' | 'line' | 'trialDays' | 'metadata'> = {
   customerId: 'cus_1', userId: 'u1',
   successUrl: 'https://gocivique.fr/success?session_id={CHECKOUT_SESSION_ID}', cancelUrl: RET,
 };
 
-Deno.test('stripeSessionBody (subscription): no cancel_at, gocivique_cancel_at in subscription metadata, trial only when 3', () => {
+Deno.test('stripeSessionBody (subscription): no cancel_at, the session metadata on the subscription, trial only when 3', () => {
   const md = { supabase_user_id: 'u1', level: 'essentiel', offer: 'monthly' };
-  const b = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'price_ess_m' }, trialDays: 3, cancelAt: 1801090800, metadata: md });
+  const b = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'price_ess_m' }, trialDays: 3, metadata: md });
   eq(b, {
     mode: 'subscription',
     customer: 'cus_1',
@@ -413,20 +417,20 @@ Deno.test('stripeSessionBody (subscription): no cancel_at, gocivique_cancel_at i
     metadata: md,
     consent_collection: { terms_of_service: 'required' },
     custom_text: { terms_of_service_acceptance: { message: CONSENT_MESSAGE } },
-    subscription_data: { trial_period_days: 3, metadata: { ...md, gocivique_cancel_at: '1801090800' } },
+    subscription_data: { trial_period_days: 3, metadata: md },
   });
-  const noTrial = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p' }, trialDays: 0, cancelAt: null, metadata: md });
+  const noTrial = stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p' }, trialDays: 0, metadata: md });
   eq(noTrial.subscription_data, { metadata: md });
   is(JSON.stringify(b).includes('"cancel_at"'), false);
 });
 
 Deno.test('stripeSessionBody (payment): price or price_data, metadata on session and payment intent', () => {
   const md = { supabase_user_id: 'u1', level: 'complet', offer: 'lifetime', credit_cents: '1199' };
-  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' }, trialDays: 0, cancelAt: null, metadata: md });
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' }, trialDays: 0, metadata: md });
   eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
   eq([b.mode, b.metadata, b.payment_intent_data], ['payment', md, { metadata: md }]);
   is('subscription_data' in b, false);
-  const p = stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'price_ess_p3' }, trialDays: 0, cancelAt: null, metadata: md });
+  const p = stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'price_ess_p3' }, trialDays: 0, metadata: md });
   eq(p.line_items, [{ price: 'price_ess_p3', quantity: 1 }]);
   // promotion codes only on fixed prices, never on a credited / pro-rata price_data amount
   is(p.allow_promotion_codes, true);
@@ -436,10 +440,10 @@ Deno.test('stripeSessionBody (payment): price or price_data, metadata on session
 Deno.test('stripeSessionBody: every session kind requires ToS consent with the withdrawal waiver text, and sends no payment_method_types', () => {
   const md = { supabase_user_id: 'u1', level: 'essentiel', offer: 'monthly' };
   const kinds: [string, Record<string, unknown>][] = [
-    ['subscription + trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 3, cancelAt: null, metadata: md })],
-    ['subscription, no trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 0, cancelAt: 1801090800, metadata: md })],
-    ['payment, price id', stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'p_p3' }, trialDays: 0, cancelAt: null, metadata: md })],
-    ['payment, price_data', stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 150, name: 'GoCivique – mise à niveau Complet' }, trialDays: 0, cancelAt: null, metadata: md })],
+    ['subscription + trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 3, metadata: md })],
+    ['subscription, no trial', stripeSessionBody({ ...base, mode: 'subscription', line: { priceId: 'p_m' }, trialDays: 0, metadata: md })],
+    ['payment, price id', stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'p_p3' }, trialDays: 0, metadata: md })],
+    ['payment, price_data', stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 150, name: 'GoCivique – mise à niveau Complet' }, trialDays: 0, metadata: md })],
   ];
   for (const [name, b] of kinds) {
     eq(b.consent_collection, { terms_of_service: 'required' }, name);
@@ -575,7 +579,7 @@ Deno.test('ledgerState accepts referral grants (a free complet month from a refe
 });
 
 Deno.test('every price_data sets tax_behavior inclusive (prices are shown TTC)', () => {
-  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'x' }, trialDays: 0, cancelAt: null,
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'x' }, trialDays: 0,
     metadata: { offer: 'lifetime' } });
   const items = b.line_items as { price_data?: Record<string, unknown> }[];
   for (const i of items) if (i.price_data) is(i.price_data.tax_behavior, 'inclusive');
@@ -586,7 +590,7 @@ Deno.test('Stripe metadata limits: every key ≤ 40 characters and value ≤ 500
   const now = new Date('2026-12-20T10:00:00Z');
   const state = (p: Partial<CheckoutState> = {}): CheckoutState => ({
     userId: '00000000-0000-4000-8000-000000000000', level: 'free', accessUntil: null, source: null, legacyLifetime: false,
-    activeBySource: [], examDate: '2027-03-15', now, grantsForUpgrade: [], paymentsLast30d: [], trialUsed: false,
+    activeBySource: [], now, grantsForUpgrade: [], paymentsLast30d: [], trialUsed: false,
     hasOpenStripeSubscription: false, ...p,
   });
   const cases: [CheckoutState, string][] = [
@@ -604,7 +608,7 @@ Deno.test('Stripe metadata limits: every key ≤ 40 characters and value ≤ 500
     if (d.kind === 'error') throw new Error(`${offer}: ${d.code}`);
     const line = d.kind === 'payment' && d.amountCents !== undefined ? { amountCents: d.amountCents, name: 'x' } : { priceId: 'price_x' };
     const b = stripeSessionBody({ ...base, mode: d.kind, line, trialDays: d.kind === 'subscription' ? d.trialDays : 0,
-      cancelAt: d.kind === 'subscription' ? d.cancelAt : null, metadata: d.metadata });
+      metadata: d.metadata });
     const all = [b.metadata, (b.payment_intent_data as { metadata?: unknown } | undefined)?.metadata,
       (b.subscription_data as { metadata?: unknown } | undefined)?.metadata].filter(Boolean) as Record<string, string>[];
     for (const m of all) {
@@ -627,7 +631,7 @@ Deno.test('credited lifetime with STRIPE_LIFETIME_V2_PRODUCT_ID: price_data.prod
   });
   is((await run(w, { offer: 'lifetime' })).status, 200);
   eq(w.sessions[0].line, { amountCents: 5800, name: 'GoCivique – Accès à vie Complet', productId: 'prod_life' });
-  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, cancelAt: null, metadata: w.sessions[0].metadata });
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, metadata: w.sessions[0].metadata });
   eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product: 'prod_life' }, quantity: 1 }]);
 });
 
@@ -643,6 +647,40 @@ Deno.test('credited lifetime without STRIPE_LIFETIME_V2_PRODUCT_ID: product_data
   is(w.envReads.includes('STRIPE_LIFETIME_V2_PRODUCT_ID'), true);
   is(logs.length, 1);
   is(logs[0].includes('STRIPE_LIFETIME_V2_PRODUCT_ID'), true);
-  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, cancelAt: null, metadata: {} });
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, metadata: {} });
   eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
+});
+
+// ---- a monthly that carried an old cancel_at: subscribe again ---------------
+const RETURNING = { stripe_customer_id: 'cus_1', display_name: 'Ana', subscription_tier: 'free' };
+
+Deno.test('returning customer, old monthly ended (canceled, grant expired): a normal complet monthly session, no trial (trial already used)', async () => {
+  const w = w0({
+    profile: { ...RETURNING },
+    grants: [grant({ level: 'complet', source: 'monthly', starts_at: iso(-40), ends_at: iso(-10), amount_cents: 1199, created_at: iso(-40) })],
+    subs: { cus_1: [sub('sub_old', 'canceled')] },
+  });
+  eq(await run(w, { offer: 'monthly' }), { status: 200, body: { url: 'https://checkout.stripe.test/s' } });
+  const s = w.sessions[0];
+  eq([s.mode, s.line, s.trialDays, s.customerId], ['subscription', { priceId: 'price_comp_m' }, 0, 'cus_1']);
+  eq(s.metadata, { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' });
+  eq(w.created, [], 'the existing customer is reused');
+  eq(w.stripe, ['subscriptions.list', 'checkout.sessions.create']);
+});
+
+Deno.test('old monthly still running (it carries a future cancel_at): monthly → 409 has_subscription, no session, no second subscription', async () => {
+  // Checkout does not read cancel_at: a running subscription blocks a new monthly whatever its end date.
+  // With the live ledger grant: refused before any Stripe call.
+  const w = w0({
+    profile: { ...RETURNING },
+    current: { level: 'complet', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ level: 'complet', source: 'monthly', starts_at: iso(-10), ends_at: iso(20), amount_cents: 1199 })],
+    subs: { cus_1: [sub('sub_live', 'active')] },
+  });
+  eq(codeOf(await run(w, { offer: 'monthly' })), [409, 'has_subscription']);
+  eq([w.stripe, w.sessions, w.created], [[], [], []]);
+  // Without a live grant (e.g. not yet written): Stripe's open subscription refuses it the same way.
+  const s = w0({ profile: { ...RETURNING }, subs: { cus_1: [sub('sub_live', 'active')] } });
+  eq(codeOf(await run(s, { offer: 'monthly' })), [409, 'has_subscription']);
+  eq([s.stripe, s.sessions], [['subscriptions.list'], []]);
 });

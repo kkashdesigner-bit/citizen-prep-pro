@@ -54,7 +54,6 @@ import {
   type ReferralLite,
   referralPushDecision,
   referralPushKey,
-  CANCEL_AT_APPLIED,
   findPushMarker,
   isLegacyBackfill,
   liveGrants,
@@ -402,45 +401,28 @@ async function revokeGrant(g: ExistingGrant, ctx: Ctx): Promise<void> {
   await ctx.deps.db.updateGrant(g.id, { revoked_at: new Date(ctx.now.getTime()) });
 }
 
-// ── subscription schedule (gocivique_cancel_at, cancel at period end) ──
-export { CANCEL_AT_APPLIED };
+// ── subscription schedule (cancel at period end) ──
 
 /**
  * Applies the subscription's own metadata (s comes from subscriptions.retrieve /
- * list, i.e. the pinned 2023-10-16 shape):
- * - gocivique_cancel_at (unix seconds) → cancel_at, ONCE ever: the same update sets
- *   metadata gocivique_cancel_at_applied '1'. Skipped when that marker is present
- *   (the user may have resumed since), when cancel_at_period_end is true, or when
- *   cancel_at is already set;
- * - cancel_monthly_at_period_end '1' → cancel at the end of the current period.
- * Returns the subscription's effective cancel_at.
+ * list, i.e. the pinned 2023-10-16 shape): cancel_monthly_at_period_end '1' → cancel
+ * at the end of the current period. A monthly otherwise renews until the customer
+ * cancels: no other metadata sets or clears cancel_at here.
+ * Returns the subscription's effective cancel_at (whatever Stripe has).
  */
 async function applySubscriptionMetadata(s: SubscriptionDetail, ctx: Ctx): Promise<number | null> {
   if (!RUNNING_STATUSES.has(s.status)) return s.cancel_at;
-  const raw = s.metadata?.gocivique_cancel_at;
-  if (raw !== undefined && s.metadata?.[CANCEL_AT_APPLIED] !== '1' && !s.cancel_at_period_end && s.cancel_at === null) {
-    const at = Number(raw);
-    if (Number.isInteger(at) && at > ctx.now.getTime() / 1000) {
-      await ctx.deps.stripe.updateSubscription(s.id, {
-        cancel_at: at, proration_behavior: 'none', metadata: { [CANCEL_AT_APPLIED]: '1' },
-      });
-      s.cancel_at = at;
-      s.metadata = { ...s.metadata, [CANCEL_AT_APPLIED]: '1' };
-    } else {
-      ctx.notes.push({ kind: 'invalid_cancel_at', details: { subscription: s.id, gocivique_cancel_at: raw } });
-    }
-  }
   if (s.metadata?.cancel_monthly_at_period_end === '1') await cancelAtPeriodEnd(s, ctx);
   return s.cancel_at;
 }
 
-/** Durable "this subscription ends with its current period" flag; stripe-portal's sync_exam_date never moves such a subscription. */
+/** Durable "this subscription ends with its current period" flag; it blocks referral pushes. */
 export { ENDS_WITH_PERIOD };
 
 /**
  * Ends the subscription at its current period end. Already ending by then → no call
  * (except to add the ENDS_WITH_PERIOD flag when an in-period cancel_at lacks it).
- * A cancel_at after the period end (an exam date) is moved to the period end
+ * A cancel_at after the period end is moved to the period end
  * instead of combining cancel_at with cancel_at_period_end.
  * Every update here also sets metadata ENDS_WITH_PERIOD '1'.
  */
@@ -935,8 +917,6 @@ async function rewardReferral(userId: string, rewardRef: string, amountCents: nu
  *   no proration) and stores the marker pushMarkerValue(from, to, now). A grant covering
  *   the pushed month (from → to) keeps access computed from the ledger: Stripe bills
  *   nothing for that month.
- * - nothing: no eligible subscription and an exam-date cancel_at at or before the
- *   period end (no next payment).
  * - grant: the stacked grant from referralRewardPlan.
  */
 async function giveReward(referral: ReferralLite, role: ReferralRole, row: GrantRow, profile: ProfileRow | null, ctx: Ctx): Promise<void> {
@@ -952,7 +932,6 @@ async function giveReward(referral: ReferralLite, role: ReferralRole, row: Grant
   }
   const grants = await deps.db.listGrants(row.user_id);
   if (grants.some((g) => g.stripe_ref === row.stripe_ref)) return;
-  if (d.kind === 'nothing') return;
   if (d.kind === 'grant') {
     await deps.db.insertGrant(row);
     return;
@@ -1026,8 +1005,10 @@ async function revokeReferralReward(
       const m = findPushMarker(pushed.metadata, referral.id)!;
       const open = OPEN_STATUSES.has(pushed.status);
       const len = m.to - m.from;
+      // max(…, m.to): a cut can make Stripe report trial_end = cancel_at < m.to; the
+      // billing date then still goes back to m.from, never earlier.
       const end = pushed.trial_end ?? pushed.current_period_end;
-      const target = typeof end === 'number' ? end - len : null;
+      const target = typeof end === 'number' ? Math.max(end, m.to) - len : null;
       if (open && (nowSec >= m.from || target === null || target <= nowSec)) {
         kept = true;
         ctx.notes.push({ kind: 'referral_push_consumed', details: {

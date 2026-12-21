@@ -1,5 +1,4 @@
 import { eq, is } from '../_test/assert.ts';
-import { examCancelAt } from '../_shared/pricing.ts';
 import { type CheckoutState, decideCheckout, type Decision, requestFromBody } from './decide.ts';
 
 const NOW = new Date('2026-12-20T10:00:00Z');
@@ -12,7 +11,6 @@ const st = (p: Partial<CheckoutState> = {}): CheckoutState => ({
   source: null,
   legacyLifetime: false,
   activeBySource: [],
-  examDate: null,
   now: NOW,
   grantsForUpgrade: [],
   paymentsLast30d: [],
@@ -32,25 +30,21 @@ const lifetimeOwner = () =>
 
 const err = (d: Decision) => (d.kind === 'error' ? [d.status, d.code] : ['not an error', d.kind]);
 
-Deno.test('free + complet monthly, no exam date → subscription, 3-day trial, no cancelAt', () => {
+Deno.test('free + complet monthly → subscription, 3-day trial', () => {
   const d = decideCheckout(st(), { level: 'complet', offer: 'monthly' });
   eq(d, {
     kind: 'subscription',
     priceEnv: 'STRIPE_COMPLET_MONTHLY_PRICE_ID',
     trialDays: 3,
-    cancelAt: null,
     metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' },
   });
 });
 
-Deno.test('monthly with an exam date → cancelAt = examCancelAt(date, now)', () => {
-  const now = new Date('2026-12-20T10:00:00Z');
-  const d = decideCheckout(st({ examDate: '2027-02-04', now }), { level: 'complet', offer: 'monthly' });
+Deno.test('monthly: the decision carries no end date of any kind (the plan renews until the customer cancels)', () => {
+  const d = decideCheckout(st(), { level: 'complet', offer: 'monthly' });
   if (d.kind !== 'subscription') throw new Error(`expected subscription, got ${d.kind}`);
-  const expected = examCancelAt('2027-02-04', now);
-  is(typeof expected, 'number');
-  is(d.cancelAt, expected);
-  is(d.priceEnv, 'STRIPE_COMPLET_MONTHLY_PRICE_ID');
+  eq(Object.keys(d).sort(), ['kind', 'metadata', 'priceEnv', 'trialDays']);
+  eq(Object.keys(d.metadata).filter((k) => k.includes('exam') || k.includes('cancel')), []);
 });
 
 Deno.test('free user asking for essentiel monthly is sold complet monthly (the request level is ignored)', () => {
@@ -59,7 +53,6 @@ Deno.test('free user asking for essentiel monthly is sold complet monthly (the r
     kind: 'subscription',
     priceEnv: 'STRIPE_COMPLET_MONTHLY_PRICE_ID',
     trialDays: 3,
-    cancelAt: null,
     metadata: { supabase_user_id: 'u1', level: 'complet', offer: 'monthly' },
   });
   // no level, or a bogus one, is ignored too
@@ -82,14 +75,6 @@ Deno.test('pass_exam and upgrade_pass are no longer sold → 400 offer_not_sold'
     grantsForUpgrade: [{ offer: 'pass_3m', startsAt: start, endsAt: end }],
   });
   eq(err(decideCheckout(essPass, { offer: 'upgrade_pass' })), [400, 'offer_not_sold']);
-});
-
-Deno.test('exam date today or yesterday → cancelAt null', () => {
-  for (const examDate of ['2026-12-20', '2026-12-19']) {
-    const d = decideCheckout(st({ examDate }), { level: 'essentiel', offer: 'monthly' });
-    if (d.kind !== 'subscription') throw new Error(`expected subscription, got ${d.kind}`);
-    is(d.cancelAt, null, examDate);
-  }
 });
 
 Deno.test('trial already used → trialDays 0', () => {

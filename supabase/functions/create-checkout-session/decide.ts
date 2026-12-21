@@ -11,7 +11,6 @@
 // one applies.
 
 import {
-  examCancelAt,
   type Level,
   lifetimeCreditCents,
   type Offer,
@@ -39,8 +38,6 @@ export interface CheckoutState {
   legacyLifetime: boolean;
   /** Active grants (not revoked, started, not ended) of ANY level. */
   activeBySource: { source: GrantSource; level: Level }[];
-  /** user_profile.exam_date, 'YYYY-MM-DD' */
-  examDate: string | null;
   now: Date;
   /**
    * Non-revoked essentiel pass_3m / pass_exam / extension grants ending after now.
@@ -79,7 +76,8 @@ export type ErrorCode =
 
 export type Decision =
   | { kind: 'error'; status: 400 | 409; code: ErrorCode }
-  | { kind: 'subscription'; priceEnv: string; trialDays: 0 | 3; cancelAt: number | null; metadata: Metadata }
+  /** A monthly renews until the customer cancels: no end date is set at checkout. */
+  | { kind: 'subscription'; priceEnv: string; trialDays: 0 | 3; metadata: Metadata }
   /** Exactly one of priceEnv / amountCents. amountCents → Stripe price_data. */
   | { kind: 'payment'; priceEnv?: string; amountCents?: number; metadata: Metadata };
 
@@ -153,7 +151,6 @@ export function decideCheckout(state: CheckoutState, req: CheckoutRequest): Deci
         kind: 'subscription',
         priceEnv: priceEnvVar(level, 'monthly'),
         trialDays: state.trialUsed ? 0 : TRIAL_DAYS,
-        cancelAt: examCancelAt(state.examDate, state.now),
         metadata: meta(),
       };
     }

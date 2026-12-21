@@ -1,6 +1,5 @@
 // Pricing v2: every money and date rule for the "essentiel" < "complet" plans.
-// Pure module: no network, no Deno APIs. Amounts are euro cents; dates are UTC
-// except examCancelAt, which works in Europe/Paris calendar days.
+// Pure module: no network, no Deno APIs. Amounts are euro cents; dates are UTC.
 
 export type Level = 'essentiel' | 'complet';
 export type Offer = 'monthly' | 'pass_3m' | 'pass_exam' | 'extension' | 'lifetime';
@@ -53,48 +52,6 @@ export function passStart(now: Date, sameLevelLatestEnd: Date | null): Date {
   return sameLevelLatestEnd && sameLevelLatestEnd.getTime() > now.getTime()
     ? new Date(sameLevelLatestEnd.getTime())
     : new Date(now.getTime());
-}
-
-const PARIS = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Europe/Paris',
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-});
-
-/** Paris wall-clock fields at instant t. */
-function parisParts(t: number): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
-  const p: Record<string, number> = {};
-  for (const { type, value } of PARIS.formatToParts(new Date(t))) p[type] = Number(value);
-  return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second };
-}
-
-/** Paris offset from UTC in ms at instant t (+1h winter, +2h summer). */
-function parisOffsetMs(t: number): number {
-  const p = parisParts(t);
-  return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(t / 1000) * 1000;
-}
-
-/**
- * Unix seconds of 00:00 Europe/Paris on the day after examDate ('YYYY-MM-DD'),
- * or null if the date is missing/invalid or is today or earlier in Paris at `now`.
- */
-export function examCancelAt(examDate: string | null, now: Date): number | null {
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(examDate ?? '');
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const asUtc = new Date(Date.UTC(y, mo - 1, d));
-  if (asUtc.getUTCFullYear() !== y || asUtc.getUTCMonth() !== mo - 1 || asUtc.getUTCDate() !== d) return null;
-
-  const today = parisParts(now.getTime());
-  if (Date.UTC(y, mo - 1, d) <= Date.UTC(today.y, today.mo - 1, today.d)) return null;
-
-  // Midnight Paris on the next day: take the wall time as if UTC, then subtract the
-  // Paris offset; re-check the offset at the result in case a DST switch lies between.
-  const wall = Date.UTC(y, mo - 1, d + 1);
-  let t = wall - parisOffsetMs(wall);
-  t = wall - parisOffsetMs(t);
-  return t / 1000;
 }
 
 /** Upgrade price gap per pass offer, derived from PRICE_CENTS: complet − essentiel (pass_3m 1000, pass_exam 1500, extension 300). */

@@ -1,13 +1,12 @@
 import { eq, is } from '../_test/assert.ts';
-import { examCancelAt } from '../_shared/pricing.ts';
 import { DEFAULT_BILLING_CONFIG as CFG } from './billing.ts';
+import { ENDS_WITH_PERIOD as WEBHOOK_ENDS_WITH_PERIOD } from '../stripe-webhook/grants.ts';
 import {
-  type CurrentAccess, handlePortal, oneAccessRow, type PortalDeps, type PortalProfile, type PortalSub, requestFromBody,
+  type CurrentAccess, ENDS_WITH_PERIOD, handlePortal, oneAccessRow, type PortalDeps, type PortalProfile, type PortalSub, requestFromBody,
   targetLevel,
 } from './handler.ts';
 import { portalPricesFromEnv } from './plans.ts';
 
-const NOW = new Date('2026-12-20T10:00:00Z');
 const ENV: Record<string, string> = {
   STRIPE_ESSENTIEL_MONTHLY_PRICE_ID: 'price_ess_m',
   STRIPE_COMPLET_MONTHLY_PRICE_ID: 'price_comp_m',
@@ -29,12 +28,9 @@ interface W {
   profile: PortalProfile | null;
   subs: PortalSub[];
   access: CurrentAccess | Error;
-  examDate: unknown;
   /** Every dependency call, reads included, in order. */
   calls: string[];
   updates: { id: string; params: Record<string, unknown> }[];
-  emails: { type: string; data: Record<string, unknown> }[];
-  logs: string[];
   updateError?: Error;
 }
 
@@ -46,13 +42,11 @@ const psub = (id: string, status: string, kind: Kind, extra: Partial<PortalSub> 
 const deps = (w: W): PortalDeps => ({
   config: CFG,
   prices: portalPricesFromEnv((n) => ENV[n], CFG),
-  now: () => new Date(NOW.getTime()),
   getProfile: () => { w.calls.push('db:getProfile'); return Promise.resolve(w.profile); },
   getCurrentAccess: (u) => {
     w.calls.push(`db:currentAccess:${u}`);
     return w.access instanceof Error ? Promise.reject(w.access) : Promise.resolve(w.access);
   },
-  getExamDate: (u) => { w.calls.push(`db:examDate:${u}`); return Promise.resolve(w.examDate); },
   listSubscriptions: (c) => { w.calls.push(`stripe:list:${c}`); return Promise.resolve(w.subs); },
   createPortalSession: (c, r) => { w.calls.push(`stripe:portal:${c}:${r}`); return Promise.resolve('https://billing.stripe.test/p'); },
   updateSubscription: (id, params) => {
@@ -66,28 +60,20 @@ const deps = (w: W): PortalDeps => ({
     if (s && p.metadata) s.metadata = { ...s.metadata, ...p.metadata };
     return Promise.resolve();
   },
-  sendEmail: (type, data) => {
-    w.calls.push(`email:${type}`);
-    w.emails.push({ type, data });
-    return Promise.resolve();
-  },
-  log: (m) => { w.logs.push(m); },
 });
 
 const w0 = (p: Partial<W> = {}): W => ({
-  profile: { stripe_customer_id: 'cus_1', subscription_tier: 'standard', email: 'a@example.test', display_name: 'Ana' },
-  subs: [], access: FREE, examDate: null, calls: [], updates: [], emails: [], logs: [], ...p,
+  profile: { stripe_customer_id: 'cus_1', subscription_tier: 'standard' },
+  subs: [], access: FREE, calls: [], updates: [], ...p,
 });
 const RET = 'https://gocivique.fr/settings';
 const run = (w: W, action: string, extra: { tier?: string; level?: string } = {}) =>
   handlePortal({ userId: 'u1', action, returnUrl: RET, ...extra }, deps(w));
-const writes = (w: W) => w.calls.filter((c) => c.startsWith('stripe:update') || c.startsWith('email:'));
+const writes = (w: W) => w.calls.filter((c) => c.startsWith('stripe:update'));
 const stripeCalls = (w: W) => w.calls.filter((c) => c.startsWith('stripe:'));
-const EXAM_DATE = '2027-03-15';
-const EXAM = examCancelAt(EXAM_DATE, NOW)!;
-const LATER = examCancelAt('2027-05-10', NOW)!;
+/** A cancel_at Stripe already has (unix seconds). */
+const CUT = 1_801_090_800;
 const LIFETIME_LEDGER: CurrentAccess = { level: 'complet', access_until: null, source: 'lifetime' };
-const SET = (at: number | '') => ({ cancel_at: at, proration_behavior: 'none', metadata: { gocivique_cancel_at_applied: '1' } });
 
 // ── request parsing ─────────────────────────────────────────────
 
@@ -133,11 +119,21 @@ Deno.test('status: trialing → active with trial_end', async () => {
 });
 
 Deno.test('status: past_due → active; v2 price reports its level and cancel_at', async () => {
-  const w = w0({ subs: [psub('s1', 'past_due', 'comp_v2', { cancelAt: EXAM })] });
+  const w = w0({ subs: [psub('s1', 'past_due', 'comp_v2', { cancelAt: CUT })] });
   eq((await run(w, 'status')).body, {
-    active: true, status: 'past_due', tier: null, level: 'complet', cancel_at: EXAM,
+    active: true, status: 'past_due', tier: null, level: 'complet', cancel_at: CUT,
     cancel_at_period_end: false, current_period_end: 1_800_000_000, trial_end: null,
   });
+});
+
+Deno.test('status: cancel_at is the subscription\'s own value (unix seconds) or null', async () => {
+  const withCut = w0({ subs: [psub('s1', 'active', 'comp_v2', { cancelAt: CUT })] });
+  const b = (await run(withCut, 'status')).body;
+  eq([b.cancel_at, b.cancel_at_period_end, b.current_period_end], [CUT, false, 1_800_000_000]);
+  const without = w0({ subs: [psub('s1', 'active', 'comp_v2')] });
+  is((await run(without, 'status')).body.cancel_at, null);
+  is('cancel_at' in (await run(without, 'status')).body, true);
+  eq(writes(withCut), []);
 });
 
 Deno.test('status: canceled only → active false', async () => {
@@ -146,10 +142,10 @@ Deno.test('status: canceled only → active false', async () => {
 });
 
 Deno.test('status reports the known monthly over a newer open sub on an unknown product', async () => {
-  const w = w0({ subs: [psub('u9', 'active', 'unknown', { created: 9 }), psub('m1', 'active', 'ess_v2', { created: 2, cancelAt: EXAM })] });
+  const w = w0({ subs: [psub('u9', 'active', 'unknown', { created: 9 }), psub('m1', 'active', 'ess_v2', { created: 2, cancelAt: CUT })] });
   const b = (await run(w, 'status')).body;
   is(b.level, 'essentiel');
-  is(b.cancel_at, EXAM);
+  is(b.cancel_at, CUT);
   // Only the unknown one → still reported (fallback).
   const only = w0({ subs: [psub('u9', 'active', 'unknown')] });
   eq((await run(only, 'status')).body.active, true);
@@ -185,21 +181,17 @@ Deno.test('change_plan is disabled: 409 plan_change_unavailable, no DB or Stripe
 
 // ── lifetime detection (ledger + legacy profile guard) ──────────
 
-Deno.test('lifetime from the ledger (complet, access_until NULL) blocks cancel and sync_exam_date', async () => {
-  for (const action of ['cancel', 'sync_exam_date']) {
-    const w = w0({ access: LIFETIME_LEDGER, subs: [psub('s1', 'active', 'ess_v2')], examDate: EXAM_DATE });
-    eq(await run(w, action), { status: 409, body: { error: 'Votre accès à vie ne se résilie pas.', code: 'lifetime' } }, action);
-    eq(stripeCalls(w), [], action);
-    eq(writes(w), [], action);
-  }
+Deno.test('lifetime from the ledger (complet, access_until NULL) blocks cancel', async () => {
+  const w = w0({ access: LIFETIME_LEDGER, subs: [psub('s1', 'active', 'ess_v2')] });
+  eq(await run(w, 'cancel'), { status: 409, body: { error: 'Votre accès à vie ne se résilie pas.', code: 'lifetime' } });
+  eq(stripeCalls(w), []);
+  eq(writes(w), []);
 });
 
 Deno.test('lifetime from the legacy profile tier blocks too', async () => {
-  for (const action of ['cancel', 'sync_exam_date']) {
-    const w = w0({ profile: { stripe_customer_id: 'cus_1', subscription_tier: 'lifetime' }, subs: [psub('s1', 'active', 'std')] });
-    is((await run(w, action)).status, 409, action);
-    eq(writes(w), [], action);
-  }
+  const w = w0({ profile: { stripe_customer_id: 'cus_1', subscription_tier: 'lifetime' }, subs: [psub('s1', 'active', 'std')] });
+  is((await run(w, 'cancel')).status, 409);
+  eq(writes(w), []);
 });
 
 Deno.test('a complet pass with an end date is not lifetime', async () => {
@@ -229,168 +221,37 @@ Deno.test('cancel with nothing to cancel → 404', async () => {
   is((await run(none, 'cancel')).status, 404);
 });
 
-Deno.test('a portal cancel sets the flag; a later sync is a no-op', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })], examDate: '2027-05-10' });
+Deno.test('cancel keeps a cancel_at Stripe already has and sends none: at period end, no proration, the flag', async () => {
+  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: CUT })] });
   is((await run(w, 'cancel')).status, 200);
   eq(w.updates, [{ id: 's1', params: { cancel_at_period_end: true, metadata: { gocivique_ends_with_period: '1' } } }]);
-  eq(w.subs[0].metadata, { gocivique_ends_with_period: '1' });
-  w.subs[0].cancelAtPeriodEnd = false; // even if the period-end flag were lifted, the durable flag holds
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  w.examDate = null;
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  is(w.updates.length, 1);
-  eq(w.emails, []);
+  eq([w.subs[0].cancelAt, w.subs[0].metadata], [CUT, { gocivique_ends_with_period: '1' }]);
 });
 
-// ── sync_exam_date ──────────────────────────────────────────────
+// ── sync_exam_date (kept for older clients) ─────────────────────
 
-Deno.test('sync_exam_date: the date comes from the DB; Stripe update has proration none and the marker', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2')], examDate: EXAM_DATE });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  is(w.calls.includes('db:examDate:u1'), true);
-  eq(w.updates, [{ id: 's1', params: SET(EXAM) }]);
-  eq(w.emails, []);
-});
-
-Deno.test('sync_exam_date: a client exam_date never reaches the handler', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2')], examDate: EXAM_DATE });
-  const req = requestFromBody({ action: 'sync_exam_date', exam_date: '2030-01-01' });
-  const r = await handlePortal({ userId: 'u1', returnUrl: RET, ...req } as Parameters<typeof handlePortal>[0], deps(w));
-  eq(r.body, { cancel_at: EXAM });
-});
-
-Deno.test('sync_exam_date: legacy monthly gets the date too', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'prem')], examDate: EXAM_DATE });
-  eq((await run(w, 'sync_exam_date')).body, { cancel_at: EXAM });
-  is(w.updates.length, 1);
-});
-
-Deno.test('sync_exam_date: same date → no update, 200 with the current cancel_at', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })], examDate: EXAM_DATE });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  eq(writes(w), []);
-});
-
-Deno.test('sync_exam_date: no date and no cancel_at → 200 null, nothing written', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2')] });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: null } });
-  eq(writes(w), []);
-});
-
-Deno.test('sync_exam_date: null, "" and "unknown" clear cancel_at and send the email once', async () => {
-  for (const examDate of [null, '', 'unknown']) {
-    const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })], examDate });
-    eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: null } }, String(examDate));
-    eq(w.updates, [{ id: 's1', params: SET('') }], String(examDate));
-    eq(w.emails, [{ type: 'monthly_renews_no_date', data: { email: 'a@example.test', firstName: 'Ana', previous_cancel_at: EXAM } }]);
-
-    // A second sync sees the cleared subscription: no update, no second email.
-    w.subs = [psub('s1', 'active', 'ess_v2', { cancelAt: null, metadata: { gocivique_cancel_at_applied: '1' } })];
-    eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: null } });
-    is(w.updates.length, 1);
-    is(w.emails.length, 1);
-  }
-});
-
-Deno.test('sync_exam_date: a malformed exam_date is a logged no-op', async () => {
-  for (const examDate of ['2027-1-5', '2027-02-30', '2027-03-15T00:00:00', 42]) {
-    const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })], examDate });
-    eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } }, String(examDate));
-    eq(writes(w), [], String(examDate));
-    is(w.logs.length, 1, String(examDate));
-  }
-});
-
-Deno.test('sync_exam_date: a failing send-email does not fail the sync', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })] });
-  const d = deps(w);
-  d.sendEmail = () => Promise.reject(new Error('send-email 400'));
-  eq(await handlePortal({ userId: 'u1', action: 'sync_exam_date', returnUrl: RET }, d), { status: 200, body: { cancel_at: null } });
-  is(w.updates.length, 1);
-  is(w.logs.length, 1);
-});
-
-Deno.test('sync_exam_date: no profile email → no send, logged', async () => {
-  const w = w0({ profile: { stripe_customer_id: 'cus_1', subscription_tier: 'standard', email: null }, subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })] });
-  eq((await run(w, 'sync_exam_date')).body, { cancel_at: null });
-  eq(w.emails, []);
-  is(w.logs.length, 1);
-});
-
-Deno.test('sync_exam_date: a Stripe update error propagates and no email is sent', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })], updateError: new Error('stripe 500') });
-  let threw = false;
-  try { await run(w, 'sync_exam_date'); } catch { threw = true; }
-  is(threw, true);
-  eq(w.emails, []);
-});
-
-Deno.test('sync_exam_date: a pending gocivique_cancel_at gets the marker even when cancel_at is unchanged', async () => {
-  const pending = { gocivique_cancel_at: String(EXAM) };
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM, metadata: pending })], examDate: EXAM_DATE });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  eq(w.updates, [{ id: 's1', params: { metadata: { gocivique_cancel_at_applied: '1' } } }]);
-  // Before the webhook applied it (cancel_at still null) and no date now: marker only, no email.
-  const early = w0({ subs: [psub('s1', 'active', 'ess_v2', { metadata: pending })], examDate: null });
-  eq(await run(early, 'sync_exam_date'), { status: 200, body: { cancel_at: null } });
-  eq(early.updates, [{ id: 's1', params: { metadata: { gocivique_cancel_at_applied: '1' } } }]);
-  eq(early.emails, []);
-  // Already marked → nothing.
-  const done = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM, metadata: { ...pending, gocivique_cancel_at_applied: '1' } })], examDate: EXAM_DATE });
-  await run(done, 'sync_exam_date');
-  eq(done.updates, []);
-});
-
-Deno.test('sync_exam_date: an in-period exam cancel_at flagged by a pass purchase never moves', async () => {
-  // stripe-webhook (pass with cancel_monthly_at_period_end) leaves an in-period cancel_at but adds the flag.
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM, metadata: { gocivique_ends_with_period: '1', gocivique_cancel_at_applied: '1' } })] });
-  w.examDate = '2027-05-10';
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  w.examDate = null;
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: EXAM } });
-  eq(writes(w), []);
-  is(LATER > EXAM, true);
-});
-
-Deno.test('sync_exam_date: legacy yearly is left alone', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'yearly')], examDate: EXAM_DATE });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: null } });
-  eq(writes(w), []);
-});
-
-Deno.test('sync_exam_date: a monthly is preferred over a legacy yearly', async () => {
-  const w = w0({ subs: [psub('y1', 'active', 'yearly', { created: 5 }), psub('m1', 'active', 'ess_v2', { created: 2 })], examDate: EXAM_DATE });
-  eq((await run(w, 'sync_exam_date')).body, { cancel_at: EXAM });
-  eq(w.updates.map((u) => u.id), ['m1']);
-});
-
-Deno.test('sync_exam_date: a user cancel (cancel_at_period_end) is left alone', async () => {
-  const w = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAtPeriodEnd: true, cancelAt: 1_800_000_000 })], examDate: EXAM_DATE });
-  eq(await run(w, 'sync_exam_date'), { status: 200, body: { cancel_at: 1_800_000_000 } });
-  eq(writes(w), []);
-});
-
-Deno.test('sync_exam_date: no open monthly → 404 no_subscription', async () => {
+Deno.test('sync_exam_date answers 200 { ok: true } and makes no Stripe or DB call', async () => {
   const cases: W[] = [
-    w0({ profile: { stripe_customer_id: null, subscription_tier: 'free' } }),
-    w0({ subs: [] }),
-    w0({ subs: [psub('s1', 'canceled', 'ess_v2', { cancelAt: EXAM })] }),
-    w0({ subs: [psub('s1', 'active', 'unknown')] }),
+    w0({ subs: [psub('s1', 'active', 'ess_v2')] }),
+    w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: CUT, metadata: { gocivique_cancel_at: String(CUT) } })] }),
+    w0({ access: LIFETIME_LEDGER, subs: [psub('s1', 'active', 'comp_v2')] }),
+    w0({ profile: null }),
   ];
   for (const w of cases) {
-    w.examDate = EXAM_DATE;
-    eq(await run(w, 'sync_exam_date'), { status: 404, body: { error: 'Aucun abonnement mensuel actif trouvé', code: 'no_subscription' } });
-    eq(writes(w), []);
+    eq(await run(w, 'sync_exam_date'), { status: 200, body: { ok: true } });
+    eq(w.calls, []);
+    eq(w.updates, []);
   }
 });
 
-Deno.test('sync_exam_date never writes the DB (no grants, no notifications): reads only', async () => {
-  // PortalDeps has no DB writer at all; check the calls of a set and of a clear.
-  const set = w0({ subs: [psub('s1', 'active', 'ess_v2')], examDate: EXAM_DATE });
-  await run(set, 'sync_exam_date');
-  eq(set.calls.filter((c) => c.startsWith('db:')), ['db:getProfile', 'db:currentAccess:u1', 'db:examDate:u1']);
-  const clear = w0({ subs: [psub('s1', 'active', 'ess_v2', { cancelAt: EXAM })] });
-  await run(clear, 'sync_exam_date');
-  eq(clear.calls.filter((c) => c.startsWith('db:')), ['db:getProfile', 'db:currentAccess:u1', 'db:examDate:u1']);
-  eq(clear.calls.filter((c) => c.startsWith('email:')), ['email:monthly_renews_no_date']);
+Deno.test('sync_exam_date: a client exam_date or cancel_at in the body changes nothing', async () => {
+  const w = w0({ subs: [psub('s1', 'active', 'ess_v2')] });
+  const req = requestFromBody({ action: 'sync_exam_date', exam_date: '2027-03-15', cancel_at: 1 });
+  eq(await handlePortal({ userId: 'u1', action: req.action, returnUrl: RET }, deps(w)), { status: 200, body: { ok: true } });
+  eq(w.calls, []);
+});
+
+Deno.test('ENDS_WITH_PERIOD: same key as stripe-webhook, ≤ 40 characters', () => {
+  is(ENDS_WITH_PERIOD, WEBHOOK_ENDS_WITH_PERIOD);
+  is(ENDS_WITH_PERIOD.length <= 40, true);
 });
