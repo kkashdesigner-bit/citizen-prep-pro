@@ -9,7 +9,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 import * as billing from './billing';
-import { openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd, scheduledEnd } from './billing';
+import { openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd, scheduledEnd, activeTrialEnd } from './billing';
 
 describe('billing (stripe-portal)', () => {
   beforeEach(() => { fetchMock.mockClear(); vi.stubGlobal('fetch', fetchMock); });
@@ -30,6 +30,17 @@ describe('billing (stripe-portal)', () => {
     expect(await getBillingStatus()).toMatchObject({ cancel_at: 1790000000 });
     reply = { status: 200, body: { active: true, cancel_at_period_end: false, current_period_end: 1798761600 } };
     expect(await getBillingStatus()).toMatchObject({ cancel_at: null });
+  });
+
+  it('activeTrialEnd: a trial is shown only while its end date is still ahead', () => {
+    const now = 1_790_000_000_000; // ms
+    const base = { active: true, tier: null, cancel_at_period_end: false, current_period_end: 1798761600, cancel_at: null };
+    expect(activeTrialEnd({ ...base, status: 'trialing', trial_end: 1_790_500_000 }, now)).toBe(1_790_500_000);
+    // trialing status but no trial date, or a date already past: paid and active, no trial shown
+    expect(activeTrialEnd({ ...base, status: 'trialing', trial_end: null }, now)).toBeNull();
+    expect(activeTrialEnd({ ...base, status: 'trialing', trial_end: 1_789_000_000 }, now)).toBeNull();
+    expect(activeTrialEnd({ ...base, status: 'active', trial_end: 1_790_500_000 }, now)).toBeNull();
+    expect(activeTrialEnd(null, now)).toBeNull();
   });
 
   it('scheduledEnd: a set stop date ends the plan like a pending cancellation', () => {

@@ -27,7 +27,7 @@ import { settingsTab } from '@/lib/settingsTabs';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
-import { openPortal, cancelSubscription, formatPeriodEnd, scheduledEnd } from '@/lib/billing';
+import { openPortal, cancelSubscription, formatPeriodEnd, scheduledEnd, activeTrialEnd } from '@/lib/billing';
 
 export default function SettingsPage() {
     const navigate = useNavigate();
@@ -92,7 +92,8 @@ export default function SettingsPage() {
     useEffect(() => {
         if (!billing) return;
         setPeriodEnd(formatPeriodEnd(scheduledEnd(billing).date, language));
-        setTrialEnd(billing.status === 'trialing' ? formatPeriodEnd(billing.trial_end, language) : null);
+        const trial = activeTrialEnd(billing);
+        setTrialEnd(trial ? formatPeriodEnd(trial, language) : null);
     }, [billing, language]);
 
     // Mobile shortcut (Profil → Résilier → confirm): ?cancel=1 opens the

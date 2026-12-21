@@ -45,6 +45,16 @@ export function scheduledEnd(st: BillingStatus | null): { ending: boolean; date:
   return { ending: st.cancel_at_period_end, date: st.current_period_end };
 }
 
+/**
+ * The trial end to show (Unix seconds), or null. A subscription counts as in
+ * trial only while its status is 'trialing' AND its trial end is still ahead;
+ * otherwise it is shown as an active, paid plan.
+ */
+export function activeTrialEnd(st: BillingStatus | null, nowMs: number = Date.now()): number | null {
+  if (!st || st.status !== 'trialing' || st.trial_end == null) return null;
+  return st.trial_end * 1000 > nowMs ? st.trial_end : null;
+}
+
 export type PortalResult = { ok: true; url: string } | { ok: false; code: 'no_customer' | 'error' };
 
 /** Stripe billing portal URL; 'no_customer' for accounts that never paid. */
