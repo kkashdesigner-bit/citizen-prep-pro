@@ -27,7 +27,7 @@ import { settingsTab } from '@/lib/settingsTabs';
 import { useAccessKind } from '@/hooks/useAccessKind';
 import PricingGrid from '@/components/pricing/PricingGrid';
 import { usePlanCheckout } from '@/hooks/usePlanCheckout';
-import { openPortal, cancelSubscription, formatPeriodEnd } from '@/lib/billing';
+import { openPortal, cancelSubscription, formatPeriodEnd, scheduledEnd } from '@/lib/billing';
 
 export default function SettingsPage() {
     const navigate = useNavigate();
@@ -86,11 +86,12 @@ export default function SettingsPage() {
     // The cancel flag comes from billing only (a cancel in this session updates
     // it locally and must survive a language change); dates re-format per language.
     useEffect(() => {
-        if (billing) setCancelPending(billing.cancel_at_period_end);
+        // A stop date set on the subscription counts like a pending cancellation.
+        if (billing) setCancelPending(scheduledEnd(billing).ending);
     }, [billing]);
     useEffect(() => {
         if (!billing) return;
-        setPeriodEnd(formatPeriodEnd(billing.current_period_end, language));
+        setPeriodEnd(formatPeriodEnd(scheduledEnd(billing).date, language));
         setTrialEnd(billing.status === 'trialing' ? formatPeriodEnd(billing.trial_end, language) : null);
     }, [billing, language]);
 
@@ -99,7 +100,7 @@ export default function SettingsPage() {
     useCancelFromUrl({
         kind,
         // Read billing too: the cancelPending state only catches up one effect later.
-        cancelPending: cancelPending || !!billing?.cancel_at_period_end,
+        cancelPending: cancelPending || scheduledEnd(billing).ending,
         ready: !subLoading && !billingLoadingStatus,
         onOpen: () => setShowCancelDialog(true),
     });

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import AccessChip from '@/components/AccessChip';
 import { useAccessKind } from '@/hooks/useAccessKind';
+import { scheduledEnd } from '@/lib/billing';
 
 interface JourJBandProps {
   /** ISO date (yyyy-mm-dd) from user_profile.exam_date, or null if not set */
@@ -29,7 +30,8 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
   // Billing details (renewal date, pending cancellation) are only fetched for
   // a monthly subscriber; free, pass and lifetime users make no extra call.
   const { kind: accessKind, billing, billingLoading } = useAccessKind({ billing: true });
-  const periodEnd = billing?.current_period_end ? new Date(billing.current_period_end * 1000) : null;
+  const end = scheduledEnd(billing);
+  const periodEnd = end.date ? new Date(end.date * 1000) : null;
   const [dateInput, setDateInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [displayed, setDisplayed] = useState(0);
@@ -187,7 +189,7 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
             <AccessChip
               kind={accessKind}
               examDate={examDate}
-              cancelPending={!!billing?.cancel_at_period_end}
+              cancelPending={end.ending}
               periodEnd={periodEnd}
               // Offer the cancel link only once the billing status is known.
               showCancelLink={!billingLoading && !!billing}

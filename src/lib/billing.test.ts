@@ -9,7 +9,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 import * as billing from './billing';
-import { openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd } from './billing';
+import { openPortal, getBillingStatus, cancelSubscription, formatPeriodEnd, scheduledEnd } from './billing';
 
 describe('billing (stripe-portal)', () => {
   beforeEach(() => { fetchMock.mockClear(); vi.stubGlobal('fetch', fetchMock); });
@@ -23,6 +23,21 @@ describe('billing (stripe-portal)', () => {
     expect(await openPortal('https://www.gocivique.fr/settings')).toEqual({ ok: true, url: 'https://billing.stripe.test/x' });
     reply = { status: 404, body: { code: 'no_customer' } };
     expect(await openPortal('x')).toEqual({ ok: false, code: 'no_customer' });
+  });
+
+  it('status reads the optional cancel_at (null when absent)', async () => {
+    reply = { status: 200, body: { active: true, cancel_at_period_end: false, current_period_end: 1798761600, cancel_at: 1790000000 } };
+    expect(await getBillingStatus()).toMatchObject({ cancel_at: 1790000000 });
+    reply = { status: 200, body: { active: true, cancel_at_period_end: false, current_period_end: 1798761600 } };
+    expect(await getBillingStatus()).toMatchObject({ cancel_at: null });
+  });
+
+  it('scheduledEnd: a set stop date ends the plan like a pending cancellation', () => {
+    const base = { active: true, status: 'active', tier: null, trial_end: null, current_period_end: 1798761600 };
+    expect(scheduledEnd({ ...base, cancel_at_period_end: false, cancel_at: null })).toEqual({ ending: false, date: 1798761600 });
+    expect(scheduledEnd({ ...base, cancel_at_period_end: true, cancel_at: null })).toEqual({ ending: true, date: 1798761600 });
+    expect(scheduledEnd({ ...base, cancel_at_period_end: false, cancel_at: 1790000000 })).toEqual({ ending: true, date: 1790000000 });
+    expect(scheduledEnd(null)).toEqual({ ending: false, date: null });
   });
 
   it('status and cancel pass the server fields through', async () => {

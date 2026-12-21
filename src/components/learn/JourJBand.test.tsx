@@ -68,6 +68,14 @@ describe('JourJBand: the access chip', () => {
     expect(p.periodEnd).toBeNull();
   });
 
+  it('monthly with a scheduled stop date (cancel_at): ends on that date, like a pending cancellation', () => {
+    access = { kind: 'monthly', billing: { cancel_at_period_end: false, current_period_end: 1800000000, cancel_at: 1790000000 }, billingLoading: false };
+    render(<JourJBand examDate={future} readiness={null} onSaveDate={onSaveDate} />);
+    const p = chipProps.mock.calls.at(-1)![0];
+    expect(p.cancelPending).toBe(true);
+    expect(p.periodEnd).toEqual(new Date(1790000000 * 1000));
+  });
+
   it('monthly: the cancel link waits for the billing status (loading or unreadable → hidden)', () => {
     access = { kind: 'monthly', billing: null, billingLoading: true };
     render(<JourJBand examDate={future} readiness={null} onSaveDate={onSaveDate} />);

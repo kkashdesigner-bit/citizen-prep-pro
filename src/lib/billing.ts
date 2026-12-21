@@ -11,6 +11,8 @@ export interface BillingStatus {
   current_period_end: number | null;
   /** Unix seconds or null. */
   trial_end: number | null;
+  /** Unix seconds: a stop date set on the subscription, or null (optional field). */
+  cancel_at: number | null;
 }
 
 /** Current subscription state, or null if it can't be read. */
@@ -25,10 +27,22 @@ export async function getBillingStatus(): Promise<BillingStatus | null> {
       cancel_at_period_end: !!data.cancel_at_period_end,
       current_period_end: typeof data.current_period_end === 'number' ? data.current_period_end : null,
       trial_end: typeof data.trial_end === 'number' ? data.trial_end : null,
+      cancel_at: typeof data.cancel_at === 'number' ? data.cancel_at : null,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the subscription is set to end, and the date to show (Unix seconds).
+ * A stop date (cancel_at) counts like a pending cancellation and wins over
+ * the period end; otherwise the period end is the next renewal.
+ */
+export function scheduledEnd(st: BillingStatus | null): { ending: boolean; date: number | null } {
+  if (!st) return { ending: false, date: null };
+  if (st.cancel_at != null) return { ending: true, date: st.cancel_at };
+  return { ending: st.cancel_at_period_end, date: st.current_period_end };
 }
 
 export type PortalResult = { ok: true; url: string } | { ok: false; code: 'no_customer' | 'error' };
