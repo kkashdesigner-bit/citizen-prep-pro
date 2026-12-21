@@ -151,3 +151,9 @@ After an expert-council review: Essentiel extension 6,99 € (Complet stays 9,99
 - **Cap.** At most 6 referral months per referrer (Master's call, approved with the design).
 - **Security.** `referrals`: users read only their own rows; only the server writes.
 - **Copy.** `referral.reward` = "1 mois Complet offert" in all 7 languages.
+
+## 11. Amendment 2026-12-21: whole months (owner: "a subscription is a subscription… it ends when it ends", then "Whole months")
+
+The monthly plan renews in whole billing periods and stops at the end of the billing period that contains the exam date. A period is never shortened or charged partially, and no period starts after the exam. Postponing the exam moves the stop to a later period end; clearing it lets the plan renew normally. This replaces "cancel_at = 00:00 Paris the day after the exam" in sections 3–4 and the plan.
+
+Also decided 2026-12-21: refunds and disputes are reviewed, and access follows the outcome; the Stripe customer portal allows cancel and payment-method changes only.
