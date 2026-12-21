@@ -5,6 +5,7 @@
 //   status          200 { active:false, cancel_at_period_end:false }
 //                   200 { active:true, status, tier, level, cancel_at, cancel_at_period_end,
 //                         current_period_end, trial_end }
+//                   trial_end is null when the subscription carries a referral push key (gc_rp_…).
 //                   Reports the subscription the other actions act on: the newest open one on a
 //                   known plan (monthly before legacy yearly), else the newest open one.
 //                   (open = active | trialing | past_due; tier is the legacy name or null for v2
@@ -114,6 +115,15 @@ const ERR = {
   planChange: { status: 409, body: { error: 'Le changement de formule se fait via une nouvelle offre.', code: 'plan_change_unavailable' } },
 } satisfies Record<string, PortalResult>;
 
+/**
+ * A referral push (stripe-webhook, metadata key gc_rp_<referral>; a revert leaves an 'r:' tombstone
+ * under the same key) only happens on a subscription that has already paid: its trial is not a
+ * free trial, so status reports no trial_end for it.
+ */
+function hasReferralPush(sub: PortalSub): boolean {
+  return Object.keys(sub.metadata ?? {}).some((k) => k.startsWith('gc_rp_'));
+}
+
 const newestFirst = (a: PortalSub, b: PortalSub) => b.created - a.created;
 
 function openSubscription(subs: PortalSub[]): PortalSub | null {
@@ -164,7 +174,7 @@ export async function handlePortal(
         cancel_at: sub.cancelAt,
         cancel_at_period_end: sub.cancelAtPeriodEnd,
         current_period_end: sub.currentPeriodEnd,
-        trial_end: sub.trialEnd,
+        trial_end: hasReferralPush(sub) ? null : sub.trialEnd,
       },
     };
   }

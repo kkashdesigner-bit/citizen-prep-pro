@@ -136,6 +136,33 @@ Deno.test('status: cancel_at is the subscription\'s own value (unix seconds) or 
   eq(writes(withCut), []);
 });
 
+// A referral push (or its revert) leaves a paying subscription trialing: not a free trial.
+const MARKER_KEY = 'gc_rp_0123456789abcdef0123456789abcdef';
+Deno.test('status: a genuine first trial (no gc_rp_ key) returns trial_end', async () => {
+  const w = w0({ subs: [psub('s1', 'trialing', 'comp_v2', { trialEnd: 1_800_000_000, metadata: { other: '1' } })] });
+  eq((await run(w, 'status')).body, {
+    active: true, status: 'trialing', tier: null, level: 'complet', cancel_at: null,
+    cancel_at_period_end: false, current_period_end: 1_800_000_000, trial_end: 1_800_000_000,
+  });
+});
+
+Deno.test('status: a live referral push marker → trial_end null, everything else unchanged', async () => {
+  const w = w0({ subs: [psub('s1', 'trialing', 'comp_v2', { trialEnd: 1_800_000_000,
+    metadata: { [MARKER_KEY]: '1799000000:1800000000:1798000000' } })] });
+  eq((await run(w, 'status')).body, {
+    active: true, status: 'trialing', tier: null, level: 'complet', cancel_at: null,
+    cancel_at_period_end: false, current_period_end: 1_800_000_000, trial_end: null,
+  });
+  eq(stripeCalls(w), ['stripe:list:cus_1']);
+});
+
+Deno.test('status: a tombstone only (reverted push) → trial_end null', async () => {
+  const w = w0({ subs: [psub('s1', 'trialing', 'comp_v2', { trialEnd: 1_799_000_000,
+    metadata: { [MARKER_KEY]: 'r:1799000000:1800000000:1798000000' } })] });
+  const b = (await run(w, 'status')).body;
+  eq([b.status, b.trial_end, b.current_period_end], ['trialing', null, 1_800_000_000]);
+});
+
 Deno.test('status: canceled only → active false', async () => {
   const w = w0({ subs: [psub('s1', 'canceled', 'std'), psub('s2', 'incomplete_expired', 'ess_v2')] });
   eq(await run(w, 'status'), { status: 200, body: { active: false, cancel_at_period_end: false } });
