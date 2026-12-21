@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { buildEmailHtml } from './template.ts';
+import { authorizeType, billingAlertEmail, USER_TYPES } from './email_rules.ts';
 import {
   preflight, json, tooMany, clientIp, serviceClient,
   isServiceRoleRequest, getAuthedUser, rateLimit,
@@ -9,12 +10,7 @@ import {
 const FROM = 'GoCivique <noreply@gocivique.fr>';
 const SUPPORT_EMAIL = 'gocivique@gmail.com';
 
-// Types a normal authenticated user may trigger for THEIR OWN address.
-const USER_TYPES = new Set(['signup_welcome', 'onboarding_complete', 'password_changed', 'welcome', 'subscription_activated']);
-// Types reserved for internal (service-role) callers, e.g. stripe-webhook.
-const INTERNAL_TYPES = new Set(['payment_failed', 'subscription_cancelled']);
-// Types anyone may trigger (strictly rate-limited, fully validated).
-const PUBLIC_TYPES = new Set(['contact', 'report']);
+// Which types each caller may send: see email_rules.ts (USER_TYPES, INTERNAL_TYPES, PUBLIC_TYPES).
 
 async function sendResendEmail(apiKey: string, payload: object): Promise<{ ok: boolean; error?: string }> {
   const res = await fetch('https://api.resend.com/emails', {
@@ -55,8 +51,8 @@ serve(async (req) => {
 
     // ── Authorization by email type ──
     if (!isInternal) {
-      if (INTERNAL_TYPES.has(type)) return json(req, { error: 'Non autorisé' }, 403);
-      if (!PUBLIC_TYPES.has(type) && !USER_TYPES.has(type)) return json(req, { error: 'Type inconnu' }, 400);
+      const denied = authorizeType(type, false);
+      if (denied) return json(req, { error: denied.error }, denied.status);
       if (USER_TYPES.has(type) && type !== 'signup_welcome' && !user) {
         return json(req, { error: 'Non authentifié' }, 401);
       }
@@ -149,6 +145,20 @@ serve(async (req) => {
       recipient = selfRecipient;
     }
     if (!recipient) return json(req, { error: 'Destinataire invalide' }, 400);
+
+    // ─── Billing alert (internal only: stripe-webhook, to BILLING_ALERT_EMAIL) ───
+    if (type === 'billing_alert') {
+      const msg = billingAlertEmail(data);
+      if (!msg) return json(req, { error: 'Champs invalides' }, 400);
+      if (resendApiKey) {
+        const result = await sendResendEmail(resendApiKey, { from: FROM, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text });
+        if (!result.ok) {
+          console.error('Resend billing_alert error:', result.error);
+          return json(req, { error: 'Envoi impossible' }, 502);
+        }
+      }
+      return json(req, { success: true });
+    }
 
     const firstName = escapeHtml(str(data.firstName, 100));
     const tierRaw = str(data.tier, 20);

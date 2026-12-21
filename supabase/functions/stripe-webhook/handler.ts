@@ -42,7 +42,6 @@ import {
   invoiceSubscriptionId,
   invoiceSubscriptionLine,
   isLifetimeOwner,
-  liveGrants,
   type NewGrant,
   laterOf,
   paidPeriodEnd,
@@ -55,9 +54,15 @@ import {
   type ReferralLite,
   referralPushDecision,
   referralPushKey,
-  insidePushWindow,
-  parsePushMarker,
-  pushMarkers,
+  CANCEL_AT_APPLIED,
+  findPushMarker,
+  isLegacyBackfill,
+  liveGrants,
+  isPushTrialInvoice,
+  pushMarkerEntries,
+  pushTombstoneValue,
+  disputeBlocks,
+  INQUIRY_STATUSES,
   pushMarkerValue,
   type ReferralRole,
   referralRewardPlan,
@@ -158,14 +163,22 @@ export interface WebhookDeps {
     cancelSubscriptionNow(subscriptionId: string): Promise<void>;
     /** The invoice paid by this PaymentIntent, if any (read through the pinned API version). */
     getInvoiceIdForPaymentIntent(paymentIntentId: string): Promise<string | null>;
+    /** The invoice's subscription and its subscription line's period start (unix seconds), or null. Throws on error. */
+    getInvoiceSubscriptionPeriod(invoiceId: string): Promise<{ subscriptionId: string; periodStart: number } | null>;
     /**
-     * True when the payment's charge is already fully refunded (amount_refunded >= amount),
-     * looked up by payment_intent, else by invoice. Throws on error.
+     * The payment's charge as Stripe reports it now, looked up by payment_intent, else
+     * (no payment_intent) by invoice: refunded = fully refunded (amount_refunded >= amount);
+     * disputeStatus = the charge's dispute status ('unknown' when disputed but the status
+     * cannot be read), null without a dispute. Throws on error.
      */
-    isFullyRefunded(p: { paymentIntentId: string | null; invoiceId: string | null }): Promise<boolean>;
+    chargeState(p: { paymentIntentId: string | null; invoiceId: string | null }): Promise<{ refunded: boolean; disputeStatus: string | null }>;
+    /** Ids of the subscription's invoices (most recent first, up to 100). Throws on error. */
+    listInvoiceIds(subscriptionId: string): Promise<string[]>;
   };
   /** Best effort: failures are logged, never fail the event. */
-  sendEmail(type: string, data: { email: string; firstName: string; tier: string }): Promise<void>;
+  sendEmail(type: string, data: { email: string; firstName: string; tier: string; details?: Record<string, unknown> }): Promise<void>;
+  /** BILLING_ALERT_EMAIL: where alerts for unmatched refunds / disputes are emailed (unset = row only). */
+  alertEmail?: string | null;
   log?: (msg: string) => void;
 }
 
@@ -174,7 +187,10 @@ export type ClaimStatus = 'claimed' | 'processed' | 'in_progress';
 export interface StripeEventLite {
   id: string;
   type: string;
-  data: { object: Record<string, unknown> };
+  /** Unix seconds when Stripe created the event (absent in some tests). */
+  created?: number;
+  /** previous_attributes: the changed fields' old values (…updated events). */
+  data: { object: Record<string, unknown>; previous_attributes?: Record<string, unknown> | null };
 }
 
 export interface HandlerResult {
@@ -194,6 +210,9 @@ type Note = { kind: string; details: Record<string, unknown> };
 interface Ctx {
   deps: WebhookDeps;
   now: Date;
+  eventId: string;
+  /** The event's created time (unix seconds), null when unknown. */
+  eventCreated: number | null;
   /** Informational alerts recorded once the event has been applied. */
   notes: Note[];
 }
@@ -207,6 +226,8 @@ const HANDLED = new Set([
   'invoice.payment_failed',
   'charge.refunded',
   'charge.dispute.created',
+  // Only an inquiry escalated into a real dispute is acted on (endpoint must send this type).
+  'charge.dispute.updated',
 ]);
 
 // Subscriptions that a pass purchase cancels at period end.
@@ -227,7 +248,8 @@ export async function handleStripeEvent(event: StripeEventLite, deps: WebhookDep
   if (claim === 'in_progress') return { status: 409, body: 'in_progress' };
   if (claim !== 'claimed') throw new Error(`claimEvent: unexpected status ${String(claim)}`);
 
-  const ctx: Ctx = { deps, now: deps.now ? deps.now() : new Date(), notes: [] };
+  const ctx: Ctx = { deps, now: deps.now ? deps.now() : new Date(), eventId: event.id,
+    eventCreated: typeof event.created === 'number' ? event.created : null, notes: [] };
   try {
     await dispatch(event, ctx);
   } catch (err) {
@@ -236,6 +258,22 @@ export async function handleStripeEvent(event: StripeEventLite, deps: WebhookDep
       await recordAlert(deps, event.id, { kind: err.kind, details: err.details });
     } else {
       log(`stripe-webhook error for ${event.type} ${event.id}: ${String(err)}`);
+      // A refund / dispute that failed half-way may have changed part of the state: a
+      // human is told at once (one row per event id: billing_alerts is unique on
+      // (event_id, kind)), and the event is still released for Stripe's retry.
+      const failedKind = event.type === 'charge.refunded' ? 'refund_handling_failed'
+        : event.type.startsWith('charge.dispute.') ? 'dispute_handling_failed' : null;
+      if (failedKind) {
+        const o = event.data.object;
+        await recordAlert(deps, event.id, { kind: failedKind, details: {
+          error: err instanceof Error ? err.message : String(err),
+          event_type: event.type,
+          charge: event.type === 'charge.refunded' ? idOf(o.id) : idOf(o.charge),
+          dispute: event.type === 'charge.refunded' ? null : idOf(o.id),
+          payment_intent: idOf(o.payment_intent),
+          customer: idOf(o.customer),
+        } });
+      }
     }
     await deps.db.releaseEvent(event.id).catch((e) => log(`failed to release event: ${String(e)}`));
     return { status: 500, body: 'error' };
@@ -280,21 +318,43 @@ async function dispatch(event: StripeEventLite, ctx: Ctx): Promise<void> {
       // clover charge: customer, payment_intent; no `invoice` field (old shape had one).
       return revokeForPayment(customerId, idOf(o.payment_intent), idOf(o.invoice), 'refund', { charge: idOf(o.id) }, ctx);
     }
-    case 'charge.dispute.created': {
-      // clover dispute: charge, payment_intent. The charge is retrieved through the
-      // pinned API version (2023-10-16), whose charge still carries `invoice`.
-      const chargeId = idOf(o.charge);
-      const charge = chargeId ? await ctx.deps.stripe.getCharge(chargeId) : null;
-      return revokeForPayment(
-        charge?.customerId ?? null,
-        idOf(o.payment_intent) ?? charge?.paymentIntentId ?? null,
-        charge?.invoiceId ?? null,
-        'dispute',
-        { dispute: idOf(o.id), charge: chargeId },
-        ctx,
-      );
+    case 'charge.dispute.updated': {
+      // Acted on only when an inquiry (warning_*) became a real dispute that blocks
+      // (needs_response, under_review, lost): then it is handled as a new dispute.
+      // Every other update (a dispute moving between real statuses, won, closed) is a no-op.
+      const prev = str(event.data.previous_attributes?.status);
+      const status = str(o.status);
+      if (!prev || !prev.startsWith('warning_') || !status || INQUIRY_STATUSES.has(status) || !disputeBlocks(status)) return;
+      return onDispute(o, ctx);
     }
+    case 'charge.dispute.created':
+      // awaited here so this frame stays in the error's stack trace
+      return await onDispute(o, ctx);
   }
+}
+
+/** A dispute (charge.dispute.created, or an inquiry escalated by charge.dispute.updated). */
+async function onDispute(o: Record<string, unknown>, ctx: Ctx): Promise<void> {
+  // clover dispute: charge, payment_intent. The charge is retrieved through the
+  // pinned API version (2023-10-16), whose charge still carries `invoice`.
+  const chargeId = idOf(o.charge);
+  // An inquiry (warning_*) is a question from the card issuer, not a dispute:
+  // alert only, nothing is revoked or canceled.
+  const status = str(o.status);
+  if (status && INQUIRY_STATUSES.has(status)) {
+    return raiseAlert('dispute_inquiry', {
+      dispute: idOf(o.id), charge: chargeId, payment_intent: idOf(o.payment_intent), status,
+    }, ctx);
+  }
+  const charge = chargeId ? await ctx.deps.stripe.getCharge(chargeId) : null;
+  return revokeForPayment(
+    charge?.customerId ?? null,
+    idOf(o.payment_intent) ?? charge?.paymentIntentId ?? null,
+    charge?.invoiceId ?? null,
+    'dispute',
+    { dispute: idOf(o.id), charge: chargeId },
+    ctx,
+  );
 }
 
 // ── user resolution ─────────────────────────────────────────────
@@ -343,7 +403,7 @@ async function revokeGrant(g: ExistingGrant, ctx: Ctx): Promise<void> {
 }
 
 // ── subscription schedule (gocivique_cancel_at, cancel at period end) ──
-export const CANCEL_AT_APPLIED = 'gocivique_cancel_at_applied';
+export { CANCEL_AT_APPLIED };
 
 /**
  * Applies the subscription's own metadata (s comes from subscriptions.retrieve /
@@ -405,10 +465,23 @@ async function cancelAtPeriodEnd(s: SubscriptionDetail, ctx: Ctx): Promise<void>
   s.metadata = { ...s.metadata, ...flag };
 }
 
-async function cancelOpenSubscriptionsNow(customerId: string | null, ctx: Ctx): Promise<void> {
+/**
+ * Cancels the customer's open subscriptions now. With `createdBefore` (refund / dispute
+ * paths: the event's created time), a subscription created after it is left alone and
+ * an alert note is recorded instead: it was bought after the refund or dispute (e.g.
+ * while the event was being retried) and is not part of it.
+ */
+async function cancelOpenSubscriptionsNow(customerId: string | null, ctx: Ctx, createdBefore: number | null = null): Promise<void> {
   if (!customerId) return;
   const subs = await ctx.deps.stripe.listSubscriptions(customerId);
-  for (const s of subs) if (OPEN_STATUSES.has(s.status)) await ctx.deps.stripe.cancelSubscriptionNow(s.id);
+  for (const s of subs) {
+    if (!OPEN_STATUSES.has(s.status)) continue;
+    if (createdBefore !== null && s.created > createdBefore) {
+      ctx.notes.push({ kind: 'subscription_newer_than_event', details: { subscription: s.id, customer: customerId, event_created: createdBefore } });
+      continue;
+    }
+    await ctx.deps.stripe.cancelSubscriptionNow(s.id);
+  }
 }
 
 // ── handlers ────────────────────────────────────────────────────
@@ -461,13 +534,18 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
     if (!isLifetimePurchase(items, deps.config)) {
       throw new Alert('lifetime_product_mismatch', { session: session.id, items });
     }
-    await writeGrant(profile.id, {
+    const charge = await checkCharge(checkoutPayment(o, session), session.amount_total ?? 0, ctx);
+    const live = await writeGrantForCharge(profile.id, {
       level: 'complet', source: 'lifetime', starts_at: new Date(now.getTime()), ends_at: null,
       amount_cents: session.amount_total && session.amount_total > 0 ? session.amount_total : 0,
       stripe_ref: paymentRef(session),
-    }, ctx);
+    }, charge, ctx);
+    if (!live) {
+      await resetProfileUnlessLifetime(profile.id, await deps.db.listGrants(profile.id), ctx);
+      return;
+    }
     await cancelOpenSubscriptionsNow(customerId, ctx);
-    await rewardReferral(profile.id, paymentRef(session), session.amount_total ?? 0, checkoutPayment(o, session), ctx);
+    await rewardReferral(profile.id, paymentRef(session), session.amount_total ?? 0, charge, ctx);
     return;
   }
 
@@ -476,6 +554,12 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
   if (offer === 'upgrade_pass') {
     const ref = paymentRef(session);
     const amount = session.amount_total ?? 0;
+    // Refunded or disputed before this event: convert nothing.
+    const charge = await checkCharge(checkoutPayment(o, session), amount, ctx);
+    if (charge.blocked) {
+      ctx.notes.push({ kind: `upgrade_charge_${charge.blocked}`, details: { session: session.id, profile: profile.id, payment_intent: charge.paymentIntentId } });
+      return;
+    }
     const plan = upgradeRows(await deps.db.listGrants(profile.id), now, ref, amount);
     // Inserts first: if an update fails, the retry still finds the rows to convert.
     for (const row of plan.inserts) await deps.db.insertGrant(row);
@@ -510,7 +594,13 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
 
   const g = grantFromCheckoutPayment(session, latest, now);
   if (!g) throw new Alert('invalid_checkout_metadata', { session: session.id, metadata: meta });
-  await writeGrant(profile.id, g, ctx);
+  const charge = await checkCharge(checkoutPayment(o, session), g.amount_cents, ctx);
+  // Refunded or disputed before this event: the grant is written already revoked; no
+  // subscription change, no referral reward; the profile is reset as for a matched one.
+  if (!await writeGrantForCharge(profile.id, g, charge, ctx)) {
+    await resetProfileUnlessLifetime(profile.id, await deps.db.listGrants(profile.id), ctx);
+    return;
+  }
 
   if (g.source === 'lifetime') {
     await cancelOpenSubscriptionsNow(customerId, ctx);
@@ -522,7 +612,7 @@ async function onPaymentCheckout(o: Record<string, unknown>, profile: ProfileRow
       if (OPEN_STATUSES.has(s.status) && !RUNNING_STATUSES.has(s.status)) await deps.stripe.cancelSubscriptionNow(s.id);
     }
   }
-  await rewardReferral(profile.id, g.stripe_ref, g.amount_cents, checkoutPayment(o, session), ctx);
+  await rewardReferral(profile.id, g.stripe_ref, g.amount_cents, charge, ctx);
 }
 
 async function onSubscriptionCreated(o: Record<string, unknown>, ctx: Ctx): Promise<void> {
@@ -563,22 +653,49 @@ async function onInvoicePaid(o: Record<string, unknown>, ctx: Ctx): Promise<void
     ctx.notes.push({ kind: 'empty_invoice_period', details: { profile: profile.id, invoice: idOf(o.id), cancel_at: cancelAt } });
     return;
   }
-  // A 0 € invoice for a period inside one of our referral push windows comes from the
-  // trial the push created: the referral grant already covers that window.
-  if (g.amount_cents === 0 && g.ends_at !== null && insidePushWindow(s.metadata, g.starts_at, g.ends_at)) {
-    ctx.notes.push({ kind: 'zero_invoice_in_referral_push', details: { profile: profile.id, invoice: idOf(o.id), subscription: subId } });
+  // 0 € invoices that must not give access:
+  // - billing_reason 'subscription_update': Stripe issues one at once for a trial_end
+  //   change (a referral push or its revert); the access for those days comes from our
+  //   own grants. (0 € 'subscription_create' trial invoices are unaffected.)
+  // - the subscription is canceled;
+  // - the invoice of a referral push (live marker or the tombstone of a revert) when its
+  //   billing_reason is missing or another one, see isPushTrialInvoice. A 0 €
+  //   'subscription_cycle' renewal (coupon, credit balance) always grants.
+  if (g.amount_cents === 0) {
+    const zero = (kind: string): void => {
+      ctx.notes.push({ kind, details: { profile: profile.id, invoice: idOf(o.id), subscription: subId } });
+    };
+    const period = invoiceSubscriptionLine(invoice, deps.priceMap)?.line.period;
+    if (str(o.billing_reason) === 'subscription_update') return zero('zero_invoice_subscription_update');
+    if (s.status === 'canceled') return zero('zero_invoice_canceled_subscription');
+    if (typeof period?.start === 'number' && typeof period?.end === 'number' && isPushTrialInvoice(s.metadata, {
+      start: new Date(period.start * 1000), end: new Date(period.end * 1000),
+      created: typeof o.created === 'number' ? o.created : null, billingReason: str(o.billing_reason),
+    }, s.cancel_at)) {
+      return zero('zero_invoice_in_referral_push');
+    }
+  }
+  const paidAt = (o.status_transitions as { paid_at?: unknown } | undefined)?.paid_at;
+  const charge = await checkCharge({
+    paidAt: typeof paidAt === 'number' ? paidAt : null, paymentIntentId: idOf(o.payment_intent), invoiceId: invoice.id,
+  }, g.amount_cents, ctx);
+  // Refunded or disputed before this event: the grant is written already revoked, and,
+  // as for a matched refund / dispute, the subscription is canceled now and the profile reset.
+  if (!await writeGrantForCharge(profile.id, g, charge, ctx)) {
+    if (g.source === 'legacy') {
+      const backfill = grants.find((x) => x.stripe_ref === `legacy-sub-${profile.id}`);
+      if (backfill) await revokeGrant(backfill, ctx);
+    }
+    if (OPEN_STATUSES.has(s.status)) await deps.stripe.cancelSubscriptionNow(s.id);
+    await resetProfileUnlessLifetime(profile.id, await deps.db.listGrants(profile.id), ctx);
     return;
   }
-  await writeGrant(profile.id, g, ctx);
   if (g.source === 'legacy') {
     const backfill = grants.find((x) => x.stripe_ref === `legacy-sub-${profile.id}`);
     if (backfill) await revokeGrant(backfill, ctx);
   }
   // amount_paid: what was charged after discounts (0 for a trial).
-  const paidAt = (o.status_transitions as { paid_at?: unknown } | undefined)?.paid_at;
-  await rewardReferral(profile.id, invoice.id, g.amount_cents, {
-    paidAt: typeof paidAt === 'number' ? paidAt : null, paymentIntentId: idOf(o.payment_intent), invoiceId: invoice.id,
-  }, ctx);
+  await rewardReferral(profile.id, invoice.id, g.amount_cents, charge, ctx);
 }
 
 async function onSubscriptionDeleted(customerId: string | null, ctx: Ctx): Promise<void> {
@@ -622,9 +739,12 @@ function emailTier(profile: ProfileRow, grants: ExistingGrant[]): string {
  * - Anything matched: give back upgraded essentiel time (restore), then revoke the
  *   matched rows not yet revoked. Never a fallback, so a retry or a dispute after a
  *   refund revokes nothing new.
- * - Nothing matched at all: alert; revoke every live grant, except for a lifetime
- *   owner, whose access is kept (alert only, no other change).
- * - Then open subscriptions are canceled now (the charge's customer, else the
+ * - Nothing matched at all (no grant for this payment, e.g. a charge from before the
+ *   ledger): alert only. No grant is revoked, no subscription canceled and the profile
+ *   is left as is; a billing_alerts row ('refund_no_matching_grant' /
+ *   'dispute_no_matching_grant'), one structured log line, and an email to
+ *   BILLING_ALERT_EMAIL when that is set (best effort). A human decides what to do.
+ * - Matched: then open subscriptions are canceled now (the charge's customer, else the
  *   profile's), and subscription_tier / is_subscribed are reset to free unless the
  *   user still holds a live open-ended complet grant.
  */
@@ -645,38 +765,43 @@ async function revokeForPayment(
     invoiceId = await deps.stripe.getInvoiceIdForPaymentIntent(paymentIntentId);
     if (invoiceId) plan = refundPlan(all, paymentIntentId, invoiceId);
   }
-  const info = { ...details, profile: profile.id, payment_intent: paymentIntentId, invoice: invoiceId };
-  // The referral reward this payment earned (if any) goes with it, for both people.
-  const known = [paymentIntentId, invoiceId].filter((r): r is string => !!r);
-  const rewarded = known.length > 0 ? await deps.db.findReferralByRewardRef(known) : null;
-  const referralRevoked = rewarded ? await revokeReferralReward(rewarded, ctx, { userId: profile.id, grants: all }) : [];
-  const revokedKind = what === 'refund' ? 'access_revoked_refund' : 'access_revoked_dispute';
-  const unmatchedKind = what === 'refund' ? 'refund_no_matching_grant' : 'dispute_no_matching_grant';
-
-  let revoke = plan.revoke;
-  if (plan.matched.length === 0) {
-    if (isLifetimeOwner(profile.subscription_tier, all)) {
-      ctx.notes.push({ kind: unmatchedKind, details: { ...info, lifetime_kept: true } });
-      return;
-    }
-    revoke = liveGrants(all, now).map((g) => g.id);
-    ctx.notes.push({ kind: unmatchedKind, details: { ...info, revoked: revoke } });
+  // A legacy subscription period written by legacy_sync carries
+  // `legacy-period-<subscription>-<period start>`, not the invoice id: whenever the
+  // invoice is known, also match it through the invoice's subscription and its
+  // subscription-line period start (the invoice grant and that row can both exist).
+  if (invoiceId) {
+    const per = await deps.stripe.getInvoiceSubscriptionPeriod(invoiceId);
+    if (per) plan = refundPlan(all, paymentIntentId, invoiceId, [`legacy-period-${per.subscriptionId}-${per.periodStart}`]);
   }
+  const info = { ...details, profile: profile.id, payment_intent: paymentIntentId, invoice: invoiceId };
+  const unmatchedKind = what === 'refund' ? 'refund_no_matching_grant' : 'dispute_no_matching_grant';
+  if (plan.matched.length === 0) {
+    await raiseAlert(unmatchedKind, info, ctx);
+    return;
+  }
+  const revokedKind = what === 'refund' ? 'access_revoked_refund' : 'access_revoked_dispute';
+  const revoke = plan.revoke;
 
+  // The refunder's own grants first, then their subscriptions: whatever fails later
+  // (the referral step talks to Stripe for two people), this payment's access is gone.
   for (const r of plan.restore) {
     await deps.db.updateGrant(r.id, r.unrevoke ? { revoked_at: null } : { ends_at: r.ends_at });
   }
-  for (const id of revoke) {
-    if (!referralRevoked.includes(id)) await deps.db.updateGrant(id, { revoked_at: new Date(now.getTime()) });
-  }
+  for (const id of revoke) await deps.db.updateGrant(id, { revoked_at: new Date(now.getTime()) });
+  await cancelOpenSubscriptionsNow(customerId ?? profile.stripe_customer_id, ctx, ctx.eventCreated);
+  // Reset now too, so a failure in the referral step below can't leave the profile on
+  // its legacy tier; the final reset after it stays (the referral step revokes more).
+  // A legacy-sub backfill deliberately survives a refund or dispute of an unrelated pass:
+  // that legacy period was paid; legacy_sync or the next invoice.paid replaces it.
+  await resetProfileUnlessLifetime(profile.id, await deps.db.listGrants(profile.id), ctx);
 
-  await cancelOpenSubscriptionsNow(customerId ?? profile.stripe_customer_id, ctx);
-  const gone = new Set(revoke);
-  const remaining = all.filter((g) => !gone.has(g.id) && (g.ends_at === null || g.ends_at.getTime() > now.getTime()));
-  if (!isLifetimeOwner(null, remaining)) {
-    // Reset the c1 columns so the legacy lifetime guard in checkout can't block a re-purchase.
-    await deps.db.updateProfile(profile.id, { subscription_tier: 'free', is_subscribed: false, stripe_subscription_id: null });
-  }
+  // Then the referral reward this payment earned (if any), for both people. The
+  // refunder's subscription is no longer open, so their side takes the plain revoke.
+  const known = [paymentIntentId, invoiceId].filter((r): r is string => !!r);
+  const rewarded = known.length > 0 ? await deps.db.findReferralByRewardRef(known) : null;
+  const referralRevoked = rewarded ? await revokeReferralReward(rewarded, ctx) : [];
+
+  await resetProfileUnlessLifetime(profile.id, await deps.db.listGrants(profile.id), ctx);
   ctx.notes.push({
     kind: revokedKind,
     details: {
@@ -687,11 +812,41 @@ async function revokeForPayment(
 }
 
 // ── referral reward ─────────────────────────────────────────────
-/** The rewarding charge: when it was paid (unix seconds, null = unknown) and how to look it up. */
+/** A paying event's charge: when it was paid (unix seconds, null = unknown), how to look it up, and its state. */
 interface ChargeInfo {
   paidAt: number | null;
   paymentIntentId: string | null;
   invoiceId: string | null;
+  /** Set by checkCharge: the charge was fully refunded or disputed before this event. */
+  blocked?: 'refunded' | 'disputed' | null;
+}
+
+/**
+ * Reads the charge's state from Stripe (amount > 0 only): a refund or dispute event
+ * may be processed before the paying event, when no grant exists yet to revoke.
+ * A partial refund does not block (it only alerts, as before).
+ */
+async function checkCharge(charge: ChargeInfo, amountCents: number, ctx: Ctx): Promise<ChargeInfo> {
+  if (!(amountCents > 0) || (!charge.paymentIntentId && !charge.invoiceId)) return { ...charge, blocked: null };
+  const st = await ctx.deps.stripe.chargeState({ paymentIntentId: charge.paymentIntentId, invoiceId: charge.invoiceId });
+  return { ...charge, blocked: disputeBlocks(st.disputeStatus) ? 'disputed' : st.refunded ? 'refunded' : null };
+}
+
+/**
+ * Writes the charge's grant; when the charge is already refunded or disputed, writes it
+ * already revoked (same stripe_ref, so replays stay idempotent) and records an alert.
+ * Returns true when the grant was written live.
+ */
+async function writeGrantForCharge(userId: string, g: NewGrant, charge: ChargeInfo, ctx: Ctx): Promise<boolean> {
+  if (!charge.blocked) {
+    await writeGrant(userId, g, ctx);
+    return true;
+  }
+  await ctx.deps.db.insertGrant({ user_id: userId, ...g, revoked_at: new Date(ctx.now.getTime()) });
+  ctx.notes.push({ kind: `charge_${charge.blocked}_before_grant`, details: {
+    profile: userId, stripe_ref: g.stripe_ref, payment_intent: charge.paymentIntentId, invoice: charge.invoiceId,
+  } });
+  return false;
 }
 
 /** A payment checkout's charge: paid when the session was created (checkout.session.created). */
@@ -710,7 +865,7 @@ function checkoutPayment(o: Record<string, unknown>, session: CheckoutSessionLit
  * - the charge is under MIN_REFERRAL_PAYMENT_CENTS;
  * - it was paid before the link was made (invoice status_transitions.paid_at, or the
  *   checkout session's created; unknown = not before);
- * - Stripe already reports it fully refunded (its refund event came first).
+ * - Stripe already reports it fully refunded or disputed (that event came first).
  *
  * Order (crash and refund safety):
  * 1. claim the link for this charge (reward_ref); a link claimed by another charge
@@ -749,7 +904,7 @@ async function rewardReferral(userId: string, rewardRef: string, amountCents: nu
     now,
   });
   if (plan.skip) return;
-  if (await deps.stripe.isFullyRefunded({ paymentIntentId: charge.paymentIntentId, invoiceId: charge.invoiceId })) return;
+  if (charge.blocked) return; // refunded or disputed before this event (see checkCharge)
   if (!await deps.db.claimReferralReward(referral.id, rewardRef)) return;
 
   for (const row of plan.grants) {
@@ -821,8 +976,9 @@ async function giveReward(referral: ReferralLite, role: ReferralRole, row: Grant
  *     relative to the subscription's current trial_end / period end, so later pushes
  *     stacked on top keep their month: their markers and grants move back by the same
  *     length. The marker is cleared, the reward grant revoked, and any 0 € monthly grant
- *     written after the push for a period inside its window (a trial invoice caused by
- *     the push) is revoked too;
+ *     from the invoice Stripe issues for the trial_end change (created at or after the
+ *     push, ending at or before `to` + 60 s; its period starts at the push time, not at
+ *     `from`) is revoked too;
  *   - marker, and the pushed month has started (now at or after from), or moving back
  *     would land at or before now: the month is kept (grant and push untouched) and a
  *     'referral_push_consumed' note is recorded;
@@ -842,7 +998,6 @@ async function revokeReferralReward(
     await deps.db.markReferralConverted(referral.id, referral.reward_ref, new Date(now.getTime()));
   }
   const nowSec = now.getTime() / 1000;
-  const key = referralPushKey(referral.id);
   const revoked: string[] = [];
   const revoke = async (g: ExistingGrant) => {
     if (g.revoked_at !== null || revoked.includes(g.id)) return;
@@ -861,30 +1016,54 @@ async function revokeReferralReward(
       const s = await deps.stripe.getSubscription(rowSub);
       if (s) subs.push(s);
     }
-    const pushed = subs.find((s) => parsePushMarker(s.metadata?.[key]) !== null);
+    const pushed = subs.find((s) => findPushMarker(s.metadata, referral.id) !== null);
     let kept = false;
-    if (pushed && OPEN_STATUSES.has(pushed.status)) {
-      const m = parsePushMarker(pushed.metadata[key])!;
+    if (pushed) {
+      const m = findPushMarker(pushed.metadata, referral.id)!;
+      const open = OPEN_STATUSES.has(pushed.status);
       const len = m.to - m.from;
       const end = pushed.trial_end ?? pushed.current_period_end;
       const target = typeof end === 'number' ? end - len : null;
-      if (nowSec >= m.from || target === null || target <= nowSec) {
+      if (open && (nowSec >= m.from || target === null || target <= nowSec)) {
         kept = true;
         ctx.notes.push({ kind: 'referral_push_consumed', details: {
           referral: referral.id, role, subscription: pushed.id, from: new Date(m.from * 1000).toISOString(),
         } });
       } else {
-        const stacked = pushMarkers(pushed.metadata).filter((o) => o.referralId !== referral.id && o.from >= m.to);
-        const metadata: Record<string, string> = { [key]: '' };
-        for (const o of stacked) metadata[referralPushKey(o.referralId)] = pushMarkerValue(o.from - len, o.to - len, o.at);
-        await deps.stripe.updateSubscription(pushed.id, { trial_end: target, proration_behavior: 'none', metadata });
+        // Open subscription: revert the push. Not open (e.g. canceled just now by this
+        // refund): nothing to move in Stripe; the DB cleanup below still runs.
+        // 0 € grant from the push's own invoice: an invoice of this subscription, created at
+        // or after the push, starting no earlier than the push (−60 s), ending at `to` or at
+        // the cancel_at Stripe cut the period to (±60 s). The invoice list is read BEFORE the
+        // Stripe update, so a failure here leaves the marker live and a retry redoes it all.
+        const zeroToRevoke: ExistingGrant[] = [];
+        const zero = grants.filter((g) => g.source === 'monthly' && (g.amount_cents ?? 0) === 0 && g.revoked_at === null);
+        if (zero.length > 0) {
+          const ids = new Set(await deps.stripe.listInvoiceIds(pushed.id));
+          const near = (t: number, ref: number) => Math.abs(t / 1000 - ref) <= 60;
+          const cut = typeof pushed.cancel_at === 'number' && pushed.cancel_at < m.to ? pushed.cancel_at : null;
+          for (const g of zero) {
+            if (g.stripe_ref === null || !ids.has(g.stripe_ref) || !g.created_at || g.created_at.getTime() < m.at * 1000) continue;
+            if (g.starts_at.getTime() < (m.at - 60) * 1000 || g.ends_at === null) continue;
+            if (near(g.ends_at.getTime(), m.to) || (cut !== null && near(g.ends_at.getTime(), cut))) zeroToRevoke.push(g);
+          }
+        }
+        // Retry-safe order: every DB step first, the Stripe update last. Until that update
+        // the live markers are unchanged, so a rerun after any failure recomputes the same
+        // absolute dates and every DB step is a no-op the second time.
+        const stacked = open ? pushMarkerEntries(pushed.metadata).filter((o) => o.key !== m.key && o.from >= m.to) : [];
         for (const o of stacked) {
           const g = grants.find((x) => x.revoked_at === null && x.stripe_ref === referralGrantRef(o.referralId, userId));
           if (g) await deps.db.updateGrant(g.id, { starts_at: new Date((o.from - len) * 1000), ends_at: new Date((o.to - len) * 1000) });
         }
-        for (const g of grants) {
-          if (g.source === 'monthly' && (g.amount_cents ?? 0) === 0 && g.created_at && g.created_at.getTime() >= m.at * 1000 &&
-            g.starts_at.getTime() >= m.from * 1000 && g.ends_at !== null && g.ends_at.getTime() <= m.to * 1000) await revoke(g);
+        for (const g of zeroToRevoke) await revoke(g);
+        for (const g of grants) if (g.stripe_ref === referralGrantRef(referral.id, userId)) await revoke(g);
+        if (open && target !== null) {
+          // The marker becomes a tombstone (not removed), so the push's 0 € invoice is still
+          // recognised if it arrives after this revert; the stacked markers move back by `len`.
+          const metadata: Record<string, string> = { [m.key]: pushTombstoneValue(m.from, m.to, m.at) };
+          for (const o of stacked) metadata[o.key] = pushMarkerValue(o.from - len, o.to - len, o.at);
+          await deps.stripe.updateSubscription(pushed.id, { trial_end: target, proration_behavior: 'none', metadata });
         }
       }
     }
@@ -894,6 +1073,41 @@ async function revokeReferralReward(
     }
   }
   return revoked;
+}
+
+/**
+ * Resets the c1 profile columns (so the legacy lifetime guard in checkout can't block a
+ * re-purchase) only when the user holds NO live grant (not revoked, not ended) among
+ * `grants`: until then clients still gate on subscription_tier. A live lifetime grant
+ * is a live grant, so lifetime owners are never reset.
+ */
+async function resetProfileUnlessLifetime(profileId: string, grants: ExistingGrant[], ctx: Ctx): Promise<void> {
+  // The 35-day legacy-sub backfill is a placeholder, not paid access: it does not count.
+  if (liveGrants(grants, ctx.now).some((g) => !isLegacyBackfill(g))) return;
+  await ctx.deps.db.updateProfile(profileId, { subscription_tier: 'free', is_subscribed: false, stripe_subscription_id: null });
+}
+
+/**
+ * A billing event a human must look at, nothing changed (a refund or dispute that
+ * matches no grant, a dispute inquiry). The billing_alerts row is written with the
+ * event's other notes once it succeeds; the log line carries ids only; the email
+ * (BILLING_ALERT_EMAIL) never fails the event.
+ */
+async function raiseAlert(kind: string, info: Record<string, unknown>, ctx: Ctx): Promise<void> {
+  const { deps } = ctx;
+  ctx.notes.push({ kind, details: info });
+  const ids = {
+    profile: info.profile ?? null, charge: info.charge ?? null, dispute: info.dispute ?? undefined,
+    payment_intent: info.payment_intent ?? null, invoice: info.invoice ?? null, status: info.status ?? undefined,
+  };
+  (deps.log ?? (() => {}))(JSON.stringify({ type: 'billing_alert', kind, event: ctx.eventId, ...ids }));
+  if (deps.alertEmail) {
+    try {
+      await deps.sendEmail('billing_alert', { email: deps.alertEmail, firstName: '', tier: '', details: { kind, event: ctx.eventId, ...ids } });
+    } catch (e) {
+      (deps.log ?? (() => {}))(`billing_alert email failed: ${String(e)}`);
+    }
+  }
 }
 
 async function safeEmail(ctx: Ctx, type: string, p: ProfileRow, tier: string): Promise<void> {

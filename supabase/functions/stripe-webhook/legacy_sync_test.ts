@@ -174,3 +174,18 @@ Deno.test('two legacy subscriptions on one profile → two period grants, the ba
     ['complet', `legacy-period-sub_b-${unix('2026-12-10T00:00:00Z')}`],
   ]);
 });
+
+Deno.test('a subscription whose current-period invoice grant already exists is skipped (no legacy-period row); the backfill is still revoked', async () => {
+  const w = W0({
+    profiles: [{ id: 'u1', stripe_customer_id: 'cus_1', subscription_tier: 'standard' }],
+    subs: { cus_1: [sub('sub_1', 'active', CFG.standardProductId, { latestInvoiceId: 'in_cur' })] },
+    grants: [backfill('u1'), {
+      id: 'inv', user_id: 'u1', level: 'essentiel', source: 'legacy', starts_at: new Date('2026-12-05T00:00:00Z'),
+      ends_at: new Date('2027-01-05T00:00:00Z'), revoked_at: null, stripe_ref: 'in_cur',
+    }],
+  });
+  const r = await runLegacySync(deps(w), { dryRun: false });
+  eq(w.grants.filter((g) => (g.stripe_ref ?? '').startsWith('legacy-period-')), []);
+  eq([r.written, r.reasons.invoice_grant], [0, [{ profile: 'u1', subscription: 'sub_1' }]]);
+  is(w.grants.find((g) => g.id === 'bf_u1')!.revoked_at !== null, true);
+});

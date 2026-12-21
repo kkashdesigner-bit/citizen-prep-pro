@@ -13,7 +13,14 @@ import {
   paidBefore,
   referralPushDecision,
   referralPushKey,
-  insidePushWindow,
+  isPushTrialInvoice,
+  disputeBlocks,
+  disputeStatusOf,
+  findPushMarker,
+  pushTombstoneValue,
+  pushMarkers,
+  CANCEL_AT_APPLIED,
+  ENDS_WITH_PERIOD,
   parsePushMarker,
   pushMarkerValue,
   referralGrantRef,
@@ -498,7 +505,7 @@ const rsub = (extra: Record<string, unknown> = {}) => ({
 });
 
 Deno.test('push: a running complet monthly that will renew → trial_end = period end + 1 calendar month (clamped)', () => {
-  is(referralPushKey('ref1'), 'gocivique_referral_push_ref1');
+  is(referralPushKey('ref1'), 'gc_rp_ref1');
   eq(referralPushDecision([rsub()], PMAP, 'ref1'),
     { kind: 'push', subscriptionId: 'sub_1', from: unix('2027-01-31T10:00:00Z'), trialEnd: unix('2027-02-28T10:00:00Z'), already: false });
   eq(referralPushDecision([rsub({ status: 'trialing' })], PMAP, 'ref1').kind, 'push');
@@ -507,7 +514,7 @@ Deno.test('push: a running complet monthly that will renew → trial_end = perio
 
 Deno.test('push: already pushed for this referral → same push, marked already (from the metadata)', () => {
   const s = rsub({ current_period_end: unix('2027-02-28T10:00:00Z'), metadata: {
-    gocivique_referral_push_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), unix('2026-12-20T10:00:00Z')) } });
+    gc_rp_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), unix('2026-12-20T10:00:00Z')) } });
   eq(referralPushDecision([s], PMAP, 'ref1'),
     { kind: 'push', subscriptionId: 'sub_1', from: unix('2027-01-31T10:00:00Z'), trialEnd: unix('2027-02-28T10:00:00Z'), already: true });
 });
@@ -540,12 +547,16 @@ Deno.test('push marker: value from:to:at, parsed back; malformed → null', () =
   for (const bad of ['', '10', '10:20', 'a:b:c', '20:10:5', '10:20:5:6']) is(parsePushMarker(bad), null, bad);
 });
 
-Deno.test('insidePushWindow: a period inside any referral push window of the subscription', () => {
-  const meta = { gocivique_referral_push_a: pushMarkerValue(unix('2027-01-20T10:00:00Z'), unix('2027-02-20T10:00:00Z'), 1), other: 'x' };
-  is(insidePushWindow(meta, D('2027-01-20T10:00:00Z'), D('2027-02-20T10:00:00Z')), true);
-  is(insidePushWindow(meta, D('2027-01-25T00:00:00Z'), D('2027-02-01T00:00:00Z')), true);
-  is(insidePushWindow(meta, D('2027-01-20T10:00:00Z'), D('2027-02-21T00:00:00Z')), false);
-  is(insidePushWindow({}, D('2027-01-20T10:00:00Z'), D('2027-02-20T10:00:00Z')), false);
+Deno.test('isPushTrialInvoice: a 0 € invoice ending at a push\'s trial_end (±60 s), created at or after the push', () => {
+  const at = unix('2026-12-20T10:00:00Z'), to = unix('2027-02-20T10:00:00Z');
+  const meta = { [referralPushKey('a')]: pushMarkerValue(unix('2027-01-20T10:00:00Z'), to, at), other: 'x' };
+  // Stripe's invoice for the trial_end change: period [push time, to]
+  is(isPushTrialInvoice(meta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:00Z'), created: at, billingReason: 'subscription_update' }), true);
+  is(isPushTrialInvoice(meta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:59Z'), created: at + 5, billingReason: 'subscription_update' }), true, 'within 60 s');
+  is(isPushTrialInvoice(meta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:01:01Z'), created: at, billingReason: 'subscription_update' }), false, 'end too far');
+  is(isPushTrialInvoice(meta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:00Z'), created: at - 1, billingReason: 'subscription_update' }), false, 'created before the push');
+  is(isPushTrialInvoice(meta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:00Z'), created: null, billingReason: 'subscription_update' }), false, 'unknown creation time');
+  is(isPushTrialInvoice({}, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:00Z'), created: at, billingReason: 'subscription_update' }), false);
 });
 
 Deno.test('push: two subscriptions — an in-period cancel_at on one does not block an eligible one', () => {
@@ -567,8 +578,82 @@ Deno.test('push: two eligible subscriptions → the one with the latest current_
 
 Deno.test('push: this referral\'s marker is found on any subscription before choosing one', () => {
   const pushed = rsub({ id: 'sub_old', status: 'trialing', current_period_end: unix('2027-02-28T10:00:00Z'),
-    metadata: { gocivique_referral_push_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), 1) } });
+    metadata: { gc_rp_ref1: pushMarkerValue(unix('2027-01-31T10:00:00Z'), unix('2027-02-28T10:00:00Z'), 1) } });
   const other = rsub({ id: 'sub_new', current_period_end: unix('2027-06-01T00:00:00Z') });
   const d = referralPushDecision([other, pushed], PMAP, 'ref1');
   eq([d.kind, d.kind === 'push' ? [d.subscriptionId, d.already] : null], ['push', ['sub_old', true]]);
+});
+
+// ── Stripe metadata limits (keys ≤ 40 characters, values ≤ 500) ──
+const UUIDS = ['00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-4fff-bfff-ffffffffffff', crypto.randomUUID(), crypto.randomUUID()];
+
+Deno.test('referral push key: ≤ 40 characters for any uuid, gc_rp_ + the uuid without dashes', () => {
+  for (const id of UUIDS) {
+    const k = referralPushKey(id);
+    is(k.length <= 40, true, k);
+    is(k, `gc_rp_${id.replace(/-/g, '')}`);
+  }
+});
+
+Deno.test('referral push marker: key and value round-trip (dashes restored); the old long key form is not read', () => {
+  const id = 'a1b2c3d4-0000-4000-8000-00000000abcd';
+  const v = pushMarkerValue(1_800_000_000, 1_802_678_400, 1_799_999_000);
+  is(v.length <= 500, true);
+  eq(pushMarkers({ [referralPushKey(id)]: v, other: 'x' }), [{ referralId: id, from: 1_800_000_000, to: 1_802_678_400, at: 1_799_999_000 }]);
+  eq(pushMarkers({ [`gocivique_referral_push_${id}`]: v }), [], 'old long form ignored (Stripe never stored it)');
+});
+
+Deno.test('tombstone: r:<marker>, within the value limit; ignored as a live push everywhere', () => {
+  const id = 'a1b2c3d4-0000-4000-8000-00000000abcd';
+  const t = pushTombstoneValue(1_800_000_000, 1_802_678_400, 1_799_999_000);
+  is(t, 'r:1800000000:1802678400:1799999000');
+  is(t.length <= 500, true);
+  const meta = { [referralPushKey(id)]: t };
+  eq([pushMarkers(meta), findPushMarker(meta, id)], [[], null]);
+  is(parsePushMarker(t), null);
+  const d = referralPushDecision([rsub({ metadata: meta })], PMAP, id);
+  eq([d.kind, d.kind === 'push' ? d.already : null], ['push', false], 'decided afresh (giveReward then skips it on its revoked grant)');
+});
+
+Deno.test('isPushTrialInvoice matches tombstones too, and an end equal to an in-window cancel_at', () => {
+  const at = unix('2026-12-20T10:00:00Z'), to = unix('2027-02-20T10:00:00Z'), from = unix('2027-01-20T10:00:00Z');
+  const tombMeta = { [referralPushKey('a')]: pushTombstoneValue(from, to, at) };
+  is(isPushTrialInvoice(tombMeta, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-20T10:00:00Z'), created: at + 3, billingReason: 'subscription_update' }, null), true, 'tombstone');
+  const live = { [referralPushKey('a')]: pushMarkerValue(from, to, at) };
+  const cut = unix('2027-02-10T00:00:00Z');
+  is(isPushTrialInvoice(live, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-10T00:00:00Z'), created: at + 3, billingReason: 'subscription_update' }, cut), true, 'cut to cancel_at');
+  is(isPushTrialInvoice(live, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-10T00:00:00Z'), created: at + 3, billingReason: 'subscription_update' }, null), false, 'no cancel_at: end must be `to`');
+  is(isPushTrialInvoice(live, { start: D('2026-12-20T10:00:00Z'), end: D('2027-02-10T00:00:00Z'), created: at + 3, billingReason: 'subscription_update' }, to + 100), false, 'cancel_at after `to` is no cut');
+});
+
+Deno.test('disputeBlocks: real disputes (open, under review, lost, unknown) block; won and every inquiry status do not', () => {
+  for (const st of [null, 'won', 'warning_closed', 'warning_needs_response', 'warning_under_review']) is(disputeBlocks(st), false, String(st));
+  for (const st of ['needs_response', 'under_review', 'lost', 'unknown']) is(disputeBlocks(st), true, st);
+});
+
+Deno.test('every subscription metadata key the webhook writes is ≤ 40 characters', () => {
+  for (const k of [CANCEL_AT_APPLIED, ENDS_WITH_PERIOD, ...UUIDS.map(referralPushKey)]) is(k.length <= 40, true, k);
+});
+
+Deno.test('isPushTrialInvoice: never a subscription_cycle / subscription_create invoice; the line must start at the push time (±60 s)', () => {
+  const at = unix('2026-12-20T10:00:00Z'), to = unix('2027-02-20T10:00:00Z'), from = unix('2027-01-20T10:00:00Z');
+  for (const meta of [{ [referralPushKey('a')]: pushMarkerValue(from, to, at) }, { [referralPushKey('a')]: pushTombstoneValue(from, to, at) }]) {
+    const inv = (start: string, reason: string | null) => ({ start: D(start), end: D('2027-02-20T10:00:00Z'), created: at + 3, billingReason: reason });
+    is(isPushTrialInvoice(meta, inv('2026-12-20T10:00:00Z', 'subscription_update')), true);
+    is(isPushTrialInvoice(meta, inv('2026-12-20T10:00:00Z', null)), true, 'unknown reason');
+    is(isPushTrialInvoice(meta, inv('2026-12-20T10:00:00Z', 'subscription_cycle')), false, 'cycle');
+    is(isPushTrialInvoice(meta, inv('2026-12-20T10:00:00Z', 'subscription_create')), false, 'create');
+    is(isPushTrialInvoice(meta, inv('2027-01-20T10:00:00Z', 'manual')), false, 'a [from, to] period is a renewal, not the push invoice');
+    is(isPushTrialInvoice(meta, inv('2026-12-20T10:01:30Z', 'manual')), false, 'start 90 s after the push');
+  }
+});
+
+Deno.test('disputeStatusOf (all disputes of a charge): any blocking one wins; none while disputed → unknown; else the latest', () => {
+  is(disputeStatusOf(['warning_closed', 'needs_response'], true), 'needs_response', 'inquiry + escalated dispute');
+  is(disputeBlocks(disputeStatusOf(['warning_closed', 'needs_response'], true)), true);
+  is(disputeStatusOf(['won'], true), 'won');
+  is(disputeBlocks(disputeStatusOf(['won'], true)), false, 'won only');
+  is(disputeStatusOf([], true), 'unknown');
+  is(disputeStatusOf([], false), null);
+  is(disputeStatusOf(['warning_under_review', 'warning_closed'], true), 'warning_under_review', 'latest first');
 });

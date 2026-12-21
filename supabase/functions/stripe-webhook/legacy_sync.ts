@@ -17,6 +17,7 @@
 // revoked. Subscriptions are read through the pinned API version (2023-10-16:
 // current_period_start / current_period_end on the subscription).
 
+// Runs once at deploy, before any referral push can exist: push markers are not considered here.
 import { type ExistingGrant, type GrantRow, isLifetimeOwner, lookupPrice, type PriceMap, type SubscriptionDetail } from './grants.ts';
 
 export interface LegacySyncDeps {
@@ -31,7 +32,7 @@ export interface LegacySyncDeps {
   updateGrant(id: string, patch: { revoked_at: Date }): Promise<void>;
 }
 
-export type SkipReason = 'inactive' | 'not_legacy' | 'unknown_price' | 'lifetime' | 'empty_period';
+export type SkipReason = 'inactive' | 'not_legacy' | 'unknown_price' | 'lifetime' | 'empty_period' | 'invoice_grant';
 
 export interface LegacySyncResult {
   dry_run: boolean;
@@ -74,6 +75,13 @@ export async function runLegacySync(deps: LegacySyncDeps, opts: { dryRun: boolea
       if (!hit) { skip('unknown_price', p.id, s.id); continue; }
       if (hit.source !== 'legacy') { skip('not_legacy', p.id, s.id); continue; } // v2 monthly: invoices handle it
       if (lifetime) { skip('lifetime', p.id, s.id); continue; }
+      // The current period is already granted by its invoice (invoice.paid ran): no
+      // second row for the same period; the user counts as covered (backfill revoked).
+      if (s.latestInvoiceId && grants.some((g) => g.stripe_ref === s.latestInvoiceId)) {
+        covered = true;
+        skip('invoice_grant', p.id, s.id);
+        continue;
+      }
       const start = s.current_period_start, periodEnd = s.current_period_end;
       if (start === null || periodEnd === null) { skip('empty_period', p.id, s.id); continue; }
       const end = s.cancel_at !== null && s.cancel_at < periodEnd ? s.cancel_at : periodEnd;

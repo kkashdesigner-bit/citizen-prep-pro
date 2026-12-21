@@ -2,7 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.14.0?target=deno';
 import { billingConfigFromEnv } from './billing.ts';
-import { type ExistingGrant, type GrantRow, priceMapFromEnv, type ReferralLite, type SubscriptionDetail } from './grants.ts';
+import { disputeStatusOf, type ExistingGrant, type GrantRow, priceMapFromEnv, type ReferralLite, type SubscriptionDetail } from './grants.ts';
 import { handleStripeEvent, type ProfileRow, type WebhookDeps } from './handler.ts';
 import { type LegacySyncDeps, parseDryRun, runLegacySync } from './legacy_sync.ts';
 import { isServiceRoleRequest } from './shared.ts';
@@ -60,6 +60,8 @@ const grantToDb = (g: GrantRow) => ({
   ends_at: g.ends_at === null ? null : g.ends_at.toISOString(),
   amount_cents: g.amount_cents,
   stripe_ref: g.stripe_ref,
+  // Only set for a grant written already revoked (its charge was refunded or disputed first).
+  ...(g.revoked_at ? { revoked_at: g.revoked_at.toISOString() } : {}),
 });
 
 // Period fields: top-level in the pinned 2023-10-16 shape; on the subscription item in
@@ -78,6 +80,7 @@ const subscriptionDetail = (s: Stripe.Subscription): SubscriptionDetail => ({
   current_period_start: s.current_period_start ?? itemPeriod(s).current_period_start ?? null,
   current_period_end: s.current_period_end ?? itemPeriod(s).current_period_end ?? null,
   trial_end: s.trial_end ?? null,
+  latestInvoiceId: productIdOf(s.latest_invoice ?? null),
   metadata: (s.metadata ?? {}) as Record<string, string>,
 });
 
@@ -181,6 +184,8 @@ serve(async (req) => {
     config,
     priceMap,
     log: (m) => console.log(m),
+    // Optional: unmatched refunds / disputes are also emailed here (best effort).
+    alertEmail: Deno.env.get('BILLING_ALERT_EMAIL')?.trim() || null,
     db: {
       async claimEvent(eventId, type) {
         // New claim, or take-over of an unprocessed claim older than 10 minutes
@@ -294,7 +299,16 @@ serve(async (req) => {
         const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
         return productIdOf((pi as unknown as { invoice?: unknown }).invoice ?? null);
       },
-      async isFullyRefunded({ paymentIntentId, invoiceId }) {
+      async getInvoiceSubscriptionPeriod(invoiceId) {
+        // Pinned 2023-10-16 invoice: top-level subscription; lines of type 'subscription'.
+        const inv = await stripe.invoices.retrieve(invoiceId);
+        const subscriptionId = productIdOf((inv as unknown as { subscription?: unknown }).subscription ?? null);
+        if (!subscriptionId) return null;
+        const line = inv.lines.data.find((l) => l.type === 'subscription');
+        const periodStart = line?.period?.start;
+        return typeof periodStart === 'number' ? { subscriptionId, periodStart } : null;
+      },
+      async chargeState({ paymentIntentId, invoiceId }) {
         // Pinned 2023-10-16 shapes: PaymentIntent.latest_charge, Invoice.charge.
         let chargeId: string | null = null;
         if (paymentIntentId) {
@@ -304,9 +318,20 @@ serve(async (req) => {
           const inv = await stripe.invoices.retrieve(invoiceId);
           chargeId = productIdOf((inv as unknown as { charge?: unknown }).charge ?? null);
         }
-        if (!chargeId) return false;
+        if (!chargeId) return { refunded: false, disputeStatus: null };
         const ch = await stripe.charges.retrieve(chargeId);
-        return ch.amount > 0 && ch.amount_refunded >= ch.amount;
+        // All the charge's disputes (an inquiry can be followed by a real dispute), newest
+        // first; the status rule is disputeStatusOf (any blocking one wins, none → 'unknown').
+        let statuses: string[] = [];
+        if (ch.disputed === true) {
+          const list = await stripe.disputes.list({ charge: chargeId, limit: 10 });
+          statuses = list.data.map((d) => d.status);
+        }
+        return { refunded: ch.amount > 0 && ch.amount_refunded >= ch.amount, disputeStatus: disputeStatusOf(statuses, ch.disputed === true) };
+      },
+      async listInvoiceIds(subscriptionId) {
+        const list = await stripe.invoices.list({ subscription: subscriptionId, limit: 100 });
+        return list.data.map((i) => i.id);
       },
       async cancelSubscriptionNow(subscriptionId) {
         // Immediate cancel; prorate defaults to false, so no proration credit or refund.
@@ -314,18 +339,29 @@ serve(async (req) => {
       },
     },
     async sendEmail(type, data) {
+      // 5 s timeout: a slow send-email is a failed (non-fatal) send, never a stuck webhook.
       const res = await fetch(`${supabaseUrl}/functions/v1/send-email`, {
         method: 'POST',
+        signal: AbortSignal.timeout(5000),
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
         body: JSON.stringify({ type, data }),
       });
+      await res.body?.cancel(); // release the connection; the body is not used
       if (!res.ok) throw new Error(`send-email ${res.status}`);
     },
   };
 
   try {
     const result = await handleStripeEvent(
-      { id: event.id, type: event.type, data: { object: event.data.object as unknown as Record<string, unknown> } },
+      {
+        id: event.id,
+        type: event.type,
+        created: event.created,
+        data: {
+          object: event.data.object as unknown as Record<string, unknown>,
+          previous_attributes: (event.data.previous_attributes ?? null) as Record<string, unknown> | null,
+        },
+      },
       deps,
     );
     return new Response(JSON.stringify({ received: result.status === 200, result: result.body }), {

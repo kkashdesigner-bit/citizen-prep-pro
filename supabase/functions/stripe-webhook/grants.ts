@@ -16,6 +16,8 @@ export interface SubscriptionDetail extends SubscriptionLite {
   current_period_end: number | null;
   /** Unix seconds; set while the subscription is in trial (absent when not read). */
   trial_end?: number | null;
+  /** The subscription's latest invoice id (absent when not read). */
+  latestInvoiceId?: string | null;
   metadata: Record<string, string>;
 }
 
@@ -29,6 +31,8 @@ export interface GrantRow {
   ends_at: Date | null;
   amount_cents: number;
   stripe_ref: string;
+  /** Set only to write a grant already revoked (its charge was refunded or disputed first). */
+  revoked_at?: Date;
 }
 
 export type NewGrant = Omit<GrantRow, 'user_id'>;
@@ -400,8 +404,14 @@ export interface RefundPlan {
  * yet revoked are restored, so a retry or a dispute after a refund restores nothing
  * twice; callers apply `restore` before `revoke`.
  */
-export function refundPlan(grants: ExistingGrant[], paymentIntentId: string | null, invoiceId: string | null): RefundPlan {
-  const refs = [paymentIntentId, invoiceId].filter((r): r is string => !!r);
+export function refundPlan(
+  grants: ExistingGrant[],
+  paymentIntentId: string | null,
+  invoiceId: string | null,
+  /** Further exact stripe_refs the payment pays for (e.g. a legacy-period row). */
+  extraRefs: string[] = [],
+): RefundPlan {
+  const refs = [paymentIntentId, invoiceId, ...extraRefs].filter((r): r is string => !!r);
   const upgradePrefix = paymentIntentId ? `${paymentIntentId}:` : null;
   const direct = grants.filter((g) => g.stripe_ref !== null &&
     (refs.includes(g.stripe_ref) || (upgradePrefix !== null && g.stripe_ref.startsWith(upgradePrefix))));
@@ -457,10 +467,23 @@ export const MIN_REFERRAL_PAYMENT_CENTS: number = PRICE_CENTS.complet.monthly;
 
 export const referralGrantRef = (referralId: string, userId: string): string => `referral:${referralId}:${userId}`;
 
-const PUSH_KEY_PREFIX = 'gocivique_referral_push_';
+// Stripe metadata limits: keys up to 40 characters, values up to 500.
+const PUSH_KEY_PREFIX = 'gc_rp_';
+export const STRIPE_METADATA_KEY_MAX = 40;
 
-/** Subscription metadata key marking the push made for this referral (value: pushMarkerValue). */
-export const referralPushKey = (referralId: string): string => `${PUSH_KEY_PREFIX}${referralId}`;
+/**
+ * Subscription metadata key marking the push made for this referral (value:
+ * pushMarkerValue): 'gc_rp_' + the referral id without dashes (38 characters for a uuid).
+ */
+export function referralPushKey(referralId: string): string {
+  const key = `${PUSH_KEY_PREFIX}${referralId.replace(/-/g, '')}`;
+  if (key.length > STRIPE_METADATA_KEY_MAX) throw new Error(`referralPushKey: key longer than ${STRIPE_METADATA_KEY_MAX} characters`);
+  return key;
+}
+
+/** 32 hex digits → the dashed uuid form; anything else unchanged. */
+const withDashes = (id: string): string =>
+  /^[0-9a-fA-F]{32}$/.test(id) ? `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}` : id;
 
 /** A push marker: '<from>:<to>:<at>' (unix seconds: period end before the push, trial_end it set, when it was made). */
 export const pushMarkerValue = (from: number, to: number, at: number): string => `${from}:${to}:${at}`;
@@ -474,22 +497,104 @@ export function parsePushMarker(v: string | undefined | null): PushMarker | null
   return to > from ? { from, to, at } : null;
 }
 
-/** Every referral push marker on a subscription's metadata. */
-export function pushMarkers(meta: Record<string, string> | null | undefined): ({ referralId: string } & PushMarker)[] {
-  const out: ({ referralId: string } & PushMarker)[] = [];
+/**
+ * Tombstone left by a revert under the same key: 'r:' + the marker. It is never a live
+ * push (pushMarkers / findPushMarker / referralPushDecision ignore it); it only lets
+ * isPushTrialInvoice recognise the push's 0 € invoice when it arrives after the revert.
+ */
+export const pushTombstoneValue = (from: number, to: number, at: number): string => `r:${pushMarkerValue(from, to, at)}`;
+
+const parseTombstone = (v: string | undefined | null): PushMarker | null =>
+  v && v.startsWith('r:') ? parsePushMarker(v.slice(2)) : null;
+
+/** Every live referral push marker on a subscription's metadata, with the key it is stored under (tombstones excluded). */
+export function pushMarkerEntries(meta: Record<string, string> | null | undefined): ({ key: string; referralId: string } & PushMarker)[] {
+  const out: ({ key: string; referralId: string } & PushMarker)[] = [];
   for (const [k, v] of Object.entries(meta ?? {})) {
     if (!k.startsWith(PUSH_KEY_PREFIX)) continue;
     const p = parsePushMarker(v);
-    if (p) out.push({ referralId: k.slice(PUSH_KEY_PREFIX.length), ...p });
+    if (p) out.push({ key: k, referralId: withDashes(k.slice(PUSH_KEY_PREFIX.length)), ...p });
   }
   return out;
 }
 
-/** True when [start, end] lies inside one of the subscription's referral push windows. */
-export function insidePushWindow(meta: Record<string, string> | null | undefined, start: Date, end: Date): boolean {
-  const s = start.getTime() / 1000, e = end.getTime() / 1000;
-  return pushMarkers(meta).some((p) => s >= p.from && e <= p.to);
+/** Live markers and tombstones alike (for recognising the push's 0 € invoice only). */
+function pushWindows(meta: Record<string, string> | null | undefined): PushMarker[] {
+  const out: PushMarker[] = [];
+  for (const [k, v] of Object.entries(meta ?? {})) {
+    if (!k.startsWith(PUSH_KEY_PREFIX)) continue;
+    const p = parsePushMarker(v) ?? parseTombstone(v);
+    if (p) out.push(p);
+  }
+  return out;
 }
+
+/** Every referral push marker on a subscription's metadata. */
+export function pushMarkers(meta: Record<string, string> | null | undefined): ({ referralId: string } & PushMarker)[] {
+  return pushMarkerEntries(meta).map(({ key: _key, ...m }) => m);
+}
+
+/** This referral's live push marker on a subscription, with its key (a tombstone is not one). */
+export function findPushMarker(meta: Record<string, string> | null | undefined, referralId: string) {
+  const id = withDashes(referralId.replace(/-/g, ''));
+  return pushMarkerEntries(meta).find((m) => m.referralId === id) ?? null;
+}
+
+/**
+ * True when a 0 € invoice is the one Stripe issues at once for our trial_end change
+ * (live marker, or the tombstone a revert left). That invoice:
+ * - is not a renewal: billing_reason is neither 'subscription_cycle' nor
+ *   'subscription_create' (a real 0 € renewal after a revert can span exactly
+ *   [from, to] and must still grant);
+ * - starts at the update time: the invoice LINE's period start is within 60 s of the
+ *   marker's `at`;
+ * - ends at the marker's `to`, or at the subscription's cancel_at when that comes before
+ *   `to` (Stripe cuts the period to it), within 60 s (line period end, not the clipped grant);
+ * - was created at or after the marker's `at`.
+ * Unknown creation time → false (the usual rules apply).
+ */
+export function isPushTrialInvoice(
+  meta: Record<string, string> | null | undefined,
+  inv: { start: Date; end: Date; created: number | null; billingReason: string | null },
+  cancelAt: number | null = null,
+): boolean {
+  if (inv.created === null) return false;
+  if (inv.billingReason === 'subscription_cycle' || inv.billingReason === 'subscription_create') return false;
+  const created = inv.created;
+  const start = inv.start.getTime() / 1000, end = inv.end.getTime() / 1000;
+  return pushWindows(meta).some((m) => created >= m.at && Math.abs(start - m.at) <= 60 && (
+    Math.abs(end - m.to) <= 60 || (cancelAt !== null && cancelAt < m.to && Math.abs(end - cancelAt) <= 60)
+  ));
+}
+
+/** Inquiry statuses: a question from the card issuer, not (yet) a dispute. */
+export const INQUIRY_STATUSES: ReadonlySet<string> = new Set(['warning_needs_response', 'warning_under_review', 'warning_closed']);
+
+/**
+ * Whether a dispute on the charge blocks the grant: none, won, or any inquiry status →
+ * no; a real dispute (needs_response, under_review, lost) or an unreadable status
+ * ('unknown') → yes.
+ */
+export function disputeBlocks(status: string | null): boolean {
+  if (status === null || status === 'won' || INQUIRY_STATUSES.has(status)) return false;
+  return true;
+}
+
+/**
+ * One status for a charge from ALL its disputes (newest first, as Stripe lists them):
+ * the first blocking one if any (an inquiry and a later real dispute on the same charge
+ * → the real one); 'unknown' when the charge is disputed but none is listed; otherwise
+ * the newest status; null without any dispute.
+ */
+export function disputeStatusOf(statuses: string[], disputed: boolean): string | null {
+  const blocking = statuses.find((st) => disputeBlocks(st));
+  if (blocking) return blocking;
+  if (statuses.length === 0) return disputed ? 'unknown' : null;
+  return statuses[0];
+}
+
+/** Subscription metadata marker: gocivique_cancel_at was applied once; never re-applied. */
+export const CANCEL_AT_APPLIED = 'gocivique_cancel_at_applied';
 
 /** Subscription metadata flag: the subscription ends with its current period (set by the webhook). */
 export const ENDS_WITH_PERIOD = 'gocivique_ends_with_period';
@@ -610,9 +715,8 @@ export type ReferralPushDecision =
  *    subscriptions ending with their period, unknown period end).
  */
 export function referralPushDecision(subs: SubscriptionDetail[], map: PriceMap, referralId: string): ReferralPushDecision {
-  const key = referralPushKey(referralId);
   for (const s of subs) {
-    const m = parsePushMarker(s.metadata?.[key]);
+    const m = findPushMarker(s.metadata, referralId);
     if (m) return { kind: 'push', subscriptionId: s.id, from: m.from, trialEnd: m.to, already: true };
   }
   let best: SubscriptionDetail | null = null;

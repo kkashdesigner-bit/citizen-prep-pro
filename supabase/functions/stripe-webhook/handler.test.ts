@@ -1,7 +1,7 @@
 import { eq, is } from '../_test/assert.ts';
 import { DEFAULT_BILLING_CONFIG as CFG } from './billing.ts';
 import type { ExistingGrant, GrantRow, PriceMap, ReferralLite, SubscriptionDetail } from './grants.ts';
-import { handleStripeEvent, type ProfileRow, type StripeEventLite, type WebhookDeps } from './handler.ts';
+import { CANCEL_AT_APPLIED, handleStripeEvent, type ProfileRow, type StripeEventLite, type WebhookDeps } from './handler.ts';
 import { type LegacySyncDeps, runLegacySync } from './legacy_sync.ts';
 
 // ── In-memory fakes ──────────────────────────────────────────────
@@ -31,20 +31,29 @@ interface World {
   customerMeta: Record<string, { email: string | null; userId: string | null }>;
   charges: Record<string, { customerId: string | null; refunded: boolean; paymentIntentId: string | null; invoiceId: string | null }>;
   piInvoices: Record<string, string>;
+  /** Invoice → its subscription and subscription-line period start (pinned invoice shape). */
+  invoicePeriods: Record<string, { subscriptionId: string; periodStart: number }>;
   canceled: string[];
   subUpdates: { id: string; params: Record<string, unknown> }[];
   profileWrites: { id: string; patch: Record<string, unknown> }[];
   failGrantInsert: boolean;
   seq: number;
   referrals: (ReferralLite & { converted_at: Date | null })[];
-  /** Payment refs (payment_intent or invoice id) Stripe reports as fully refunded. */
+  /** Payment refs (payment_intent or invoice id) Stripe reports as fully refunded / disputed. */
   fullyRefunded: string[];
+  disputed: string[];
+  /** Dispute status per payment ref (default 'needs_response' for refs in `disputed`). */
+  disputeStatus: Record<string, string>;
+  /** Invoice ids per subscription (besides the emitted ones), as Stripe's invoice list returns them. */
+  subInvoices: Record<string, string[]>;
+  /** Invoices Stripe creates in reply to a trial_end update (delivered by the test when it wants). */
+  emittedInvoices: Record<string, unknown>[];
 }
 
 function world(partial: Partial<World> = {}): World {
   return {
     profiles: [], grants: [], processed: new Set(), marked: [], alerts: [], emails: [], subs: {}, lineItems: {},
-    customerMeta: {}, charges: {}, piInvoices: {}, canceled: [], subUpdates: [], profileWrites: [], failGrantInsert: false, seq: 0, referrals: [], fullyRefunded: [],
+    customerMeta: {}, charges: {}, piInvoices: {}, canceled: [], subUpdates: [], profileWrites: [], failGrantInsert: false, seq: 0, referrals: [], fullyRefunded: [], disputed: [], disputeStatus: {}, subInvoices: {}, emittedInvoices: [], invoicePeriods: {},
     ...partial,
   };
 }
@@ -75,7 +84,10 @@ function deps(w: World): WebhookDeps {
         Object.assign(p, patch);
         w.profileWrites.push({ id, patch: { ...patch } });
       },
-      insertAlert: async (eventId, kind, details) => { w.alerts.push({ eventId, kind, details }); },
+      // billing_alerts is unique on (event_id, kind): the insert is ignored on a duplicate.
+      insertAlert: async (eventId, kind, details) => {
+        if (!w.alerts.some((a) => a.eventId === eventId && a.kind === kind)) w.alerts.push({ eventId, kind, details });
+      },
       listGrants: async (userId) => w.grants.filter((g) => g.user_id === userId).map((g) => ({ ...g })),
       insertGrant: async (row: GrantRow) => {
         if (w.failGrantInsert) throw new Error('db down');
@@ -130,15 +142,31 @@ function deps(w: World): WebhookDeps {
         return s ? { ...s, metadata: { ...s.metadata } } : null;
       },
       updateSubscription: async (id, params) => {
+        // Stripe rejects the whole request on an over-long metadata key or value.
+        for (const [k, v] of Object.entries(params.metadata ?? {})) {
+          if (k.length > 40) throw new Error('Metadata keys can have up to 40 characters');
+          if (String(v).length > 500) throw new Error('Metadata values can have up to 500 characters');
+        }
         w.subUpdates.push({ id, params: JSON.parse(JSON.stringify(params)) });
         const s = allSubs(w).find((x) => x.id === id)!;
-        if (params.cancel_at !== undefined) s.cancel_at = params.cancel_at;
+        if (params.cancel_at !== undefined) {
+          s.cancel_at = params.cancel_at;
+          // Stripe: an in-period cancel_at shortens the current period to it at once.
+          if (s.current_period_end !== null && params.cancel_at < s.current_period_end) s.current_period_end = params.cancel_at;
+        }
         if (params.cancel_at_period_end !== undefined) s.cancel_at_period_end = params.cancel_at_period_end;
         if (params.trial_end !== undefined) {
-          // Stripe: the subscription is in trial until trial_end, which ends the current period.
+          // Stripe: the subscription is in trial until trial_end, which ends the current period;
+          // a trial_end after cancel_at is accepted, the period is cut to cancel_at.
+          const end = s.cancel_at !== null && s.cancel_at < params.trial_end ? s.cancel_at : params.trial_end;
           s.status = 'trialing';
           s.trial_end = params.trial_end;
-          s.current_period_end = params.trial_end;
+          s.current_period_end = end;
+          // ... and a few seconds later issues a 0 € invoice for [now, end] (billing_reason subscription_update).
+          const customer = Object.entries(w.subs).find(([, list]) => list.some((x) => x.id === id))?.[0] ?? 'cus_u1';
+          w.emittedInvoices.push(clover.invoice(`in_upd_${w.emittedInvoices.length + 1}`, id, s.priceId ?? 'price_com_m', 'prod_v2',
+            iso(NOW)!, new Date(end * 1000).toISOString(), 0,
+            { customer, billing_reason: 'subscription_update', created: Math.floor(NOW.getTime() / 1000) + 3 }));
         }
         if (params.metadata) {
           s.metadata = { ...s.metadata, ...params.metadata };
@@ -149,14 +177,35 @@ function deps(w: World): WebhookDeps {
       getCustomer: async (c) => w.customerMeta[c] ?? null,
       getCharge: async (id) => w.charges[id] ?? null,
       getInvoiceIdForPaymentIntent: async (pi) => w.piInvoices[pi] ?? null,
-      isFullyRefunded: (p) => Promise.resolve(
-        (!!p.paymentIntentId && w.fullyRefunded.includes(p.paymentIntentId)) || (!!p.invoiceId && w.fullyRefunded.includes(p.invoiceId))),
+      getInvoiceSubscriptionPeriod: (invoiceId) => Promise.resolve(w.invoicePeriods[invoiceId] ?? null),
+      chargeState: (p) => {
+        // Real lookup order: the payment_intent's charge; the invoice's only without a payment_intent.
+        const ref = p.paymentIntentId ?? p.invoiceId;
+        if (!ref) return Promise.resolve({ refunded: false, disputeStatus: null });
+        const disputeStatus = w.disputeStatus[ref] ?? (w.disputed.includes(ref) ? 'needs_response' : null);
+        return Promise.resolve({ refunded: w.fullyRefunded.includes(ref), disputeStatus });
+      },
+      listInvoiceIds: (subscriptionId) => Promise.resolve([
+        ...(w.subInvoices[subscriptionId] ?? []),
+        ...w.emittedInvoices.filter((i) => (i.parent as { subscription_details: { subscription: string } }).subscription_details.subscription === subscriptionId)
+          .map((i) => String(i.id)),
+      ]),
       cancelSubscriptionNow: async (id) => {
         w.canceled.push(id);
         for (const s of allSubs(w)) if (s.id === id) s.status = 'canceled';
       },
     },
-    sendEmail: async (type, data) => { w.emails.push({ type, email: data.email, tier: data.tier }); },
+    sendEmail: (type, data) => {
+      if (type === 'billing_alert') {
+        // send-email's billing_alert contract: recipient, and kind + event inside details.
+        const d = data.details as Record<string, unknown> | undefined;
+        if (typeof data.email !== 'string' || !d || typeof d.kind !== 'string' || typeof d.event !== 'string') {
+          return Promise.reject(new Error(`bad billing_alert payload ${JSON.stringify(data)}`));
+        }
+      }
+      w.emails.push({ type, email: data.email, tier: data.tier });
+      return Promise.resolve();
+    },
   };
 }
 
@@ -833,7 +882,7 @@ Deno.test('subscription events never touch a lifetime owner', async () => {
 });
 
 // ── refunds and disputes ────────────────────────────────────────
-Deno.test('full refund of a pass revokes that grant only, cancels open subs, resets the profile tier', async () => {
+Deno.test('full refund of a pass revokes that grant only, cancels open subs; the tier is kept while another grant is live', async () => {
   const w = world({
     profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
     grants: [grant('pass', { stripe_ref: 'pi_pass' }), grant('other', { level: 'complet', stripe_ref: 'pi_other' })],
@@ -844,7 +893,7 @@ Deno.test('full refund of a pass revokes that grant only, cancels open subs, res
   eq(live(w).map((g) => g.id), ['other']);
   eq(iso(byId(w, 'pass').revoked_at), iso(NOW));
   eq(w.canceled, ['sub_1']);
-  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['standard', true], 'other is still live');
   eq(kinds(w), ['access_revoked_refund']);
 });
 
@@ -931,20 +980,32 @@ Deno.test('refund for a lifetime owner of an old charge with no grant → alert 
   eq(kinds(w), ['refund_no_matching_grant']);
 });
 
-Deno.test('refund with no matching grant at all revokes every live grant and alerts', async () => {
+Deno.test('unmatched refund: alert only — no revoke, no cancel, no profile change; one alert row and one structured log line', async () => {
   const w = world({
-    profiles: [profile('u1')],
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
     grants: [grant('a', {}), grant('fut', { starts_at: T('2027-03-01T00:00:00Z'), ends_at: T('2027-04-01T00:00:00Z') }),
       grant('old', { ends_at: T('2026-12-01T00:00:00Z') })],
+    subs: { cus_u1: [sub('sub_open', 'active', 'price_com_m')] },
   });
-  is((await handleStripeEvent(evt('evt_62', 'charge.refunded', clover.charge('ch_3', 'pi_unknown')), deps(w))).status, 200);
-  eq(live(w).map((g) => g.id), ['old'], 'expired rows are left as they are');
-  eq(kinds(w), ['access_revoked_refund', 'refund_no_matching_grant']);
+  const d = deps(w);
+  const logs: string[] = [];
+  d.log = (m) => logs.push(m);
+  is((await handleStripeEvent(evt('evt_62', 'charge.refunded', clover.charge('ch_3', 'pi_unknown')), d)).status, 200);
+  eq(live(w).map((g) => g.id).sort(), ['a', 'fut', 'old']);
+  eq([w.canceled, w.profileWrites, w.subUpdates], [[], [], []]);
+  eq(kinds(w), ['refund_no_matching_grant']);
+  eq(w.alerts[0].details.charge, 'ch_3');
+  const lines = logs.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((x) => x && x.type === 'billing_alert');
+  eq(lines, [{ type: 'billing_alert', kind: 'refund_no_matching_grant', event: 'evt_62', profile: 'u1', charge: 'ch_3',
+    payment_intent: 'pi_unknown', invoice: null }]);
+  eq(w.emails, [], 'no BILLING_ALERT_EMAIL: row only');
 });
 
 Deno.test('a retry after cancelSubscriptionNow / updateProfile threw revokes nothing extra', async () => {
   for (const failing of ['cancel', 'profile'] as const) {
-    const w = world({ profiles: [profile('u1')], grants: [grant('p', { stripe_ref: 'pi_p' }), grant('m', { source: 'monthly', stripe_ref: 'in_m' })],
+    // m has ended: no live grant is left after the refund, so the profile is reset (and may fail)
+    const w = world({ profiles: [profile('u1')], grants: [grant('p', { stripe_ref: 'pi_p' }),
+      grant('m', { source: 'monthly', stripe_ref: 'in_m', starts_at: T('2026-11-01T00:00:00Z'), ends_at: T('2026-12-01T00:00:00Z') })],
       subs: { cus_u1: [sub('sub_1', 'active', 'price_ess_m')] } });
     const d = deps(w);
     let fail = true;
@@ -970,7 +1031,7 @@ Deno.test('partial refund only alerts', async () => {
   eq(kinds(w), ['partial_refund']);
 });
 
-Deno.test('dispute revokes the disputed payment\'s grant; subs canceled on the charge\'s own customer', async () => {
+Deno.test('dispute revokes the disputed payment\'s grant; subs canceled on the charge\'s own customer; tier kept while q is live', async () => {
   const w = world({
     profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true, stripe_customer_id: 'cus_profile' })],
     grants: [grant('p', { stripe_ref: 'pi_p' }), grant('q', { stripe_ref: 'pi_q' })],
@@ -981,7 +1042,7 @@ Deno.test('dispute revokes the disputed payment\'s grant; subs canceled on the c
   is((await handleStripeEvent(evt('evt_64', 'charge.dispute.created', clover.dispute('dp_1', 'ch_5', 'pi_p')), deps(w))).status, 200);
   eq(live(w).map((g) => g.id), ['q']);
   eq(w.canceled, ['sub_c']);
-  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['premium', true]);
   eq(kinds(w), ['access_revoked_dispute']);
 });
 
@@ -993,8 +1054,12 @@ Deno.test('unhandled event types are acknowledged', async () => {
 // ── referral reward ─────────────────────────────────────────────
 // u1 (customer cus_u1) was referred by r1 on 2026-12-15.
 const LINK_AT = T('2026-12-15T00:00:00Z');
+// Full uuids, so the push key's dash strip and restore run end to end.
+const RF1 = 'aaaaaaaa-1111-4111-8111-000000000001';
+const RF2 = 'aaaaaaaa-2222-4222-8222-000000000002';
+const keyOf = (referralId: string) => `gc_rp_${referralId.replace(/-/g, '')}`;
 const referral = (extra: Partial<World['referrals'][number]> = {}): World['referrals'][number] => ({
-  id: 'rf1', referrer_user_id: 'r1', referred_user_id: 'u1', status: 'linked', created_at: LINK_AT,
+  id: RF1, referrer_user_id: 'r1', referred_user_id: 'u1', status: 'linked', created_at: LINK_AT,
   converted_at: null, reward_ref: null,
   referrer_push_sub: null, referrer_push_from: null, referrer_push_to: null,
   referred_push_sub: null, referred_push_from: null, referred_push_to: null, ...extra,
@@ -1016,8 +1081,8 @@ Deno.test('referral: first paid invoice → one complet month each, stacked afte
   const w = refWorld({ grants: [grant('rp', { user_id: 'r1', level: 'complet', starts_at: T('2026-11-10T00:00:00Z'), ends_at: T('2027-02-10T00:00:00Z') })] });
   is((await handleStripeEvent(evt('e_r1', 'invoice.paid', comInvoice('in_r1')), deps(w))).status, 200);
   eq(rewards(w), [
-    ['u1', 'complet', '2027-01-20T10:00:00.000Z', '2027-02-20T10:00:00.000Z', 0, 'referral:rf1:u1', true],
-    ['r1', 'complet', '2027-02-10T00:00:00.000Z', '2027-03-10T00:00:00.000Z', 0, 'referral:rf1:r1', true],
+    ['u1', 'complet', '2027-01-20T10:00:00.000Z', '2027-02-20T10:00:00.000Z', 0, `referral:${RF1}:u1`, true],
+    ['r1', 'complet', '2027-02-10T00:00:00.000Z', '2027-03-10T00:00:00.000Z', 0, `referral:${RF1}:r1`, true],
   ]);
   eq(linkState(w), [['converted', iso(NOW), 'in_r1']]);
 });
@@ -1027,8 +1092,8 @@ Deno.test('referral: one-time checkout payment → same reward, reward_ref = pay
   const e = evt('e_r2', 'checkout.session.completed', clover.paySession('cs_r2', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
   is((await handleStripeEvent(e, deps(w))).status, 200);
   eq(rewards(w), [
-    ['u1', 'complet', '2027-03-20T10:00:00.000Z', '2027-04-20T10:00:00.000Z', 0, 'referral:rf1:u1', true],
-    ['r1', 'complet', iso(NOW), '2027-01-20T10:00:00.000Z', 0, 'referral:rf1:r1', true],
+    ['u1', 'complet', '2027-03-20T10:00:00.000Z', '2027-04-20T10:00:00.000Z', 0, `referral:${RF1}:u1`, true],
+    ['r1', 'complet', iso(NOW), '2027-01-20T10:00:00.000Z', 0, `referral:${RF1}:r1`, true],
   ]);
   eq(linkState(w), [['converted', iso(NOW), 'pi_cs_r2']]);
 });
@@ -1063,7 +1128,7 @@ Deno.test('referral: replays (same event, other event for the same invoice, cras
   // grants written, link update lost: the retry writes nothing new and converts the link
   w.referrals[0].status = 'linked';
   is((await handleStripeEvent(evt('e_r5c', 'invoice.paid', comInvoice('in_r5')), deps(w))).status, 200);
-  eq(rewards(w).map((r) => r[5]), ['referral:rf1:u1', 'referral:rf1:r1']);
+  eq(rewards(w).map((r) => r[5]), [`referral:${RF1}:u1`, `referral:${RF1}:r1`]);
   eq(linkState(w), [['converted', iso(NOW), 'in_r5']]);
   eq(w.alerts, []);
 });
@@ -1143,7 +1208,7 @@ const convertedOf = (n: number, push = false) => {
   }));
   return { refs, grants };
 };
-const newRewards = (w: World) => rewards(w).filter((r) => String(r[5]).startsWith('referral:rf1:')).map((r) => r[0]);
+const newRewards = (w: World) => rewards(w).filter((r) => String(r[5]).startsWith(`referral:${RF1}:`)).map((r) => r[0]);
 
 Deno.test('referral cap: 5 converted referrals → the referrer still gets one; 6 → none, the referred user still gets theirs', async () => {
   const five = convertedOf(5);
@@ -1266,7 +1331,7 @@ Deno.test('referral: refund closes the link between the grant write and "convert
   const insert = d.db.insertGrant;
   d.db.insertGrant = async (row) => {
     const r = await insert(row);
-    if (row.stripe_ref === 'referral:rf1:r1') w.referrals[0].status = 'converted';
+    if (row.stripe_ref === `referral:${RF1}:r1`) w.referrals[0].status = 'converted';
     return r;
   };
   is((await handleStripeEvent(evt('e_m7', 'invoice.paid', comInvoice('in_m7')), d)).status, 200);
@@ -1281,7 +1346,9 @@ Deno.test('referral: old-shape refund carrying charge.invoice revokes the reward
 });
 
 // ── reward as a push of a renewing complet monthly ───────────────
-const PUSH_KEY = 'gocivique_referral_push_rf1';
+const PUSH_KEY = keyOf(RF1);
+/** Tombstone left by a revert: 'r:' + the marker. */
+const tomb = (from: string, to: string, at = iso(NOW)!) => `r:${marker(from, to, at)}`;
 /** Marker value: original period end, pushed trial_end, push time (unix seconds). */
 const marker = (from: string, to: string, at = iso(NOW)!) => `${unix(from)}:${unix(to)}:${unix(at)}`;
 const pushes = (w: World) => w.subUpdates.filter((u) => 'trial_end' in u.params);
@@ -1298,8 +1365,8 @@ Deno.test('push: monthly referred user → trial_end + 1 calendar month, recorde
   eq([w.subs.cus_u1[0].status, w.subs.cus_u1[0].current_period_end], ['trialing', unix('2027-02-20T10:00:00Z')], 'fake models Stripe');
   // u1: no stacked grant; the access row covers exactly the pushed month (see report). r1: grant from now.
   eq(rewards(w), [
-    ['u1', 'complet', '2027-01-20T10:00:00.000Z', '2027-02-20T10:00:00.000Z', 0, 'referral:rf1:u1', true],
-    ['r1', 'complet', iso(NOW), '2027-01-20T10:00:00.000Z', 0, 'referral:rf1:r1', true],
+    ['u1', 'complet', '2027-01-20T10:00:00.000Z', '2027-02-20T10:00:00.000Z', 0, `referral:${RF1}:u1`, true],
+    ['r1', 'complet', iso(NOW), '2027-01-20T10:00:00.000Z', 0, `referral:${RF1}:r1`, true],
   ]);
   eq(linkState(w), [['converted', iso(NOW), 'in_p1']]);
 });
@@ -1335,29 +1402,32 @@ Deno.test('push: a subscription ending with its period (cancel_at_period_end) �
   eq([pushes(w), newRewards(w)], [[], ['u1', 'r1']]);
 });
 
-Deno.test('push: refund before the original period end → trial_end moved back, marker cleared', async () => {
-  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_p7: 'in_p7' } });
+Deno.test('push: refund before the referrer\'s pushed month starts → trial_end moved back, tombstone, columns cleared', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] }, piInvoices: { pi_p7: 'in_p7' } });
   is((await handleStripeEvent(evt('e_p7', 'invoice.paid', comInvoice('in_p7')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('e_p7r', 'charge.refunded', clover.charge('ch_p7', 'pi_p7')), deps(w))).status, 200);
   eq(pushes(w).map((u) => [u.id, u.params.trial_end, u.params.metadata]), [
-    ['sub_1', unix('2027-02-20T10:00:00Z'), { [PUSH_KEY]: marker('2027-01-20T10:00:00Z', '2027-02-20T10:00:00Z') }],
-    ['sub_1', unix('2027-01-20T10:00:00Z'), { [PUSH_KEY]: '' }],
+    ['sub_r1', unix(Q), { [PUSH_KEY]: marker(P, Q) }],
+    ['sub_r1', unix(P), { [PUSH_KEY]: tomb(P, Q) }],
   ]);
-  eq(w.referrals[0].referred_push_sub, null);
+  eq(w.referrals[0].referrer_push_sub, null);
   eq(rewards(w).map((r) => r[6]), [false, false]);
 });
 
-Deno.test('push: refund after the original period end → no revert, a note', async () => {
+Deno.test('push on the refunder\'s own subscription: canceled by the refund first, so no revert call; reward grants revoked, no note', async () => {
   const w = refWorld({
-    subs: { cus_u1: [renewing('sub_1', { metadata: { [PUSH_KEY]: marker('2026-12-10T00:00:00Z', '2027-01-10T00:00:00Z', '2026-11-15T00:00:00Z') } })] },
-    referrals: [referral({ status: 'converted', reward_ref: 'in_p8', converted_at: T('2026-11-15T00:00:00Z'),
-      referred_push_sub: 'sub_1', referred_push_from: T('2026-12-10T00:00:00Z') })],
+    subs: { cus_u1: [renewing('sub_1', { status: 'trialing', trial_end: unix(Q), current_period_end: unix(Q), metadata: { [PUSH_KEY]: marker(P, Q) } })] },
+    referrals: [referral({ status: 'converted', reward_ref: 'in_p8', converted_at: T('2026-12-16T00:00:00Z'),
+      referred_push_sub: 'sub_1', referred_push_from: T(P), referred_push_to: T(Q) })],
     piInvoices: { pi_p8: 'in_p8' },
-    grants: [grant('p8', { level: 'complet', source: 'monthly', stripe_ref: 'in_p8', amount_cents: 1199 })],
+    grants: [grant('p8', { level: 'complet', source: 'monthly', stripe_ref: 'in_p8', amount_cents: 1199 }),
+      grant('p8r', { level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: `referral:${RF1}:u1`, starts_at: T(P), ends_at: T(Q) })],
   });
   is((await handleStripeEvent(evt('e_p8r', 'charge.refunded', clover.charge('ch_p8', 'pi_p8')), deps(w))).status, 200);
-  eq(pushes(w), []);
-  is(kinds(w).includes('referral_push_consumed'), true);
+  eq([pushes(w), w.canceled], [[], ['sub_1']]);
+  eq([byId(w, 'p8').revoked_at !== null, byId(w, 'p8r').revoked_at !== null], [true, true]);
+  is(kinds(w).includes('referral_push_consumed'), false);
+  eq(w.referrals[0].referred_push_sub, null);
 });
 
 Deno.test('push: lifetime referrer → nothing for the referrer even with a renewing monthly', async () => {
@@ -1376,7 +1446,7 @@ const PB = '2027-02-17T10:00:00Z'; // P + the length of the second push (Feb 20 
 const twoReferrals = () => {
   const w = refWorld({
     profiles: [profile('u1'), profile('u2'), profile('r1')],
-    referrals: [referral(), referral({ id: 'rf2', referred_user_id: 'u2' })],
+    referrals: [referral(), referral({ id: RF2, referred_user_id: 'u2' })],
     subs: {
       cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })],
       cus_u2: [sub('sub_2', 'active', 'price_com_m', { cancel_at_period_end: true })],
@@ -1394,8 +1464,8 @@ const stackTwo = async (w: World) => {
   is((await handleStripeEvent(evt('e_s1', 'invoice.paid', comInvoice('in_1')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('e_s2', 'invoice.paid', inv2()), deps(w))).status, 200);
   eq([subR1(w).current_period_end, r1Rewards(w)], [unix(R), [
-    ['referral:rf1:r1', iso(T(P)), iso(T(Q)), true],
-    ['referral:rf2:r1', iso(T(Q)), iso(T(R)), true],
+    [`referral:${RF1}:r1`, iso(T(P)), iso(T(Q)), true],
+    [`referral:${RF2}:r1`, iso(T(Q)), iso(T(R)), true],
   ]], 'two stacked pushes');
 };
 const refundU1 = (w: World) => handleStripeEvent(evt('e_s1r', 'charge.refunded', clover.charge('ch_1', 'pi_1')), deps(w));
@@ -1406,10 +1476,10 @@ Deno.test('stacked pushes: refund the first, then the second → the second mont
   await stackTwo(w);
   is((await refundU1(w)).status, 200);
   eq(subR1(w).current_period_end, unix(PB), 'moved back by the first push\'s length only');
-  eq(subR1(w).metadata, { gocivique_referral_push_rf2: marker(P, PB) }, 'the second push is now right after P');
-  eq(r1Rewards(w), [['referral:rf1:r1', iso(T(P)), iso(T(Q)), false], ['referral:rf2:r1', iso(T(P)), iso(T(PB)), true]]);
+  eq(subR1(w).metadata, { [keyOf(RF2)]: marker(P, PB), [PUSH_KEY]: tomb(P, Q) }, 'the second push is now right after P; the first is a tombstone');
+  eq(r1Rewards(w), [[`referral:${RF1}:r1`, iso(T(P)), iso(T(Q)), false], [`referral:${RF2}:r1`, iso(T(P)), iso(T(PB)), true]]);
   is((await refundU2(w)).status, 200);
-  eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), {}]);
+  eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), { [PUSH_KEY]: tomb(P, Q), [keyOf(RF2)]: tomb(P, PB) }]);
   eq(r1Rewards(w).map((r) => r[3]), [false, false]);
 });
 
@@ -1418,10 +1488,10 @@ Deno.test('stacked pushes: refund the second, then the first → the first month
   await stackTwo(w);
   is((await refundU2(w)).status, 200);
   eq(subR1(w).current_period_end, unix(Q));
-  eq(subR1(w).metadata, { gocivique_referral_push_rf1: marker(P, Q) });
-  eq(r1Rewards(w), [['referral:rf1:r1', iso(T(P)), iso(T(Q)), true], ['referral:rf2:r1', iso(T(Q)), iso(T(R)), false]]);
+  eq(subR1(w).metadata, { [PUSH_KEY]: marker(P, Q), [keyOf(RF2)]: tomb(Q, R) });
+  eq(r1Rewards(w), [[`referral:${RF1}:r1`, iso(T(P)), iso(T(Q)), true], [`referral:${RF2}:r1`, iso(T(Q)), iso(T(R)), false]]);
   is((await refundU1(w)).status, 200);
-  eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), {}]);
+  eq([subR1(w).current_period_end, subR1(w).metadata], [unix(P), { [PUSH_KEY]: tomb(P, Q), [keyOf(RF2)]: tomb(Q, R) }]);
   eq(r1Rewards(w).map((r) => r[3]), [false, false]);
 });
 
@@ -1438,20 +1508,20 @@ Deno.test('write-ahead: the push intent is recorded before the Stripe call', asy
 });
 
 Deno.test('crash after the Stripe push (row write lost), refund, then the original event retries → reverted, no reward', async () => {
-  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_w2: 'in_w2' } });
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] }, piInvoices: { pi_w2: 'in_w2' } });
   const d = deps(w);
   d.db.recordReferralPush = () => Promise.resolve(); // the row write is lost
   const insert = d.db.insertGrant;
-  d.db.insertGrant = (row) => (row.source === 'referral' ? Promise.reject(new Error('db down')) : insert(row));
+  d.db.insertGrant = (row) => (row.stripe_ref === `referral:${RF1}:r1` ? Promise.reject(new Error('db down')) : insert(row));
   is((await handleStripeEvent(evt('e_w2', 'invoice.paid', comInvoice('in_w2')), d)).status, 500);
-  eq(w.subs.cus_u1[0].current_period_end, unix(Q), 'pushed in Stripe');
+  eq(subR1(w).current_period_end, unix(Q), 'pushed in Stripe');
   is((await handleStripeEvent(evt('e_w2r', 'charge.refunded', clover.charge('ch_w2', 'pi_w2')), deps(w))).status, 200);
   is((await handleStripeEvent(evt('e_w2', 'invoice.paid', comInvoice('in_w2')), deps(w))).status, 200);
-  eq(pushes(w).map((u) => [u.params.trial_end, u.params.metadata]), [
-    [unix(Q), { [PUSH_KEY]: marker(P, Q) }],
-    [unix(P), { [PUSH_KEY]: '' }],
+  eq(pushes(w).map((u) => [u.id, u.params.trial_end, u.params.metadata]), [
+    ['sub_r1', unix(Q), { [PUSH_KEY]: marker(P, Q) }],
+    ['sub_r1', unix(P), { [PUSH_KEY]: tomb(P, Q) }],
   ]);
-  eq(PUSH_KEY in w.subs.cus_u1[0].metadata, false);
+  eq(subR1(w).metadata[PUSH_KEY], tomb(P, Q), 'live marker replaced by a tombstone');
   eq(rewards(w).filter((r) => r[6]), []);
 });
 
@@ -1465,8 +1535,8 @@ Deno.test('consumed push keeps its month: refund revokes the referred user\'s pl
     piInvoices: { pi_k: 'in_k' },
     grants: [
       grant('k', { level: 'complet', source: 'monthly', stripe_ref: 'in_k', amount_cents: 1199 }),
-      grant('ku', { level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: 'referral:rf1:u1', starts_at: T('2027-01-20T10:00:00Z'), ends_at: T('2027-02-20T10:00:00Z') }),
-      grant('kr', { user_id: 'r1', level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: 'referral:rf1:r1', starts_at: T('2026-12-10T00:00:00Z'), ends_at: T('2027-01-10T00:00:00Z') }),
+      grant('ku', { level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: `referral:${RF1}:u1`, starts_at: T('2027-01-20T10:00:00Z'), ends_at: T('2027-02-20T10:00:00Z') }),
+      grant('kr', { user_id: 'r1', level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: `referral:${RF1}:r1`, starts_at: T('2026-12-10T00:00:00Z'), ends_at: T('2027-01-10T00:00:00Z') }),
     ],
   });
   is((await handleStripeEvent(evt('e_k', 'charge.refunded', clover.charge('ch_k', 'pi_k')), deps(w))).status, 200);
@@ -1475,17 +1545,19 @@ Deno.test('consumed push keeps its month: refund revokes the referred user\'s pl
   is(kinds(w).includes('referral_push_consumed'), true);
 });
 
-Deno.test('0 € invoice inside a pushed window: no monthly grant written; one already written is revoked with the revert', async () => {
-  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_z: 'in_z' } });
+Deno.test('the 0 € invoice Stripe issues for the push (period [push time, to]) writes no grant; a refund leaves nothing of it live', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_z: 'in_z' }, subInvoices: { sub_1: ['in_old_zero'] } });
   is((await handleStripeEvent(evt('e_z', 'invoice.paid', comInvoice('in_z')), deps(w))).status, 200);
-  const trialInv = clover.invoice('in_trial_push', 'sub_1', 'price_com_m', 'prod_v2', P, Q, 0);
-  is((await handleStripeEvent(evt('e_z0', 'invoice.paid', trialInv), deps(w))).status, 200);
-  eq(w.grants.filter((g) => g.stripe_ref === 'in_trial_push'), [], 'the referral grant already covers that window');
+  const emitted = w.emittedInvoices[0] as { id: string; billing_reason: string };
+  eq([emitted.id, emitted.billing_reason], ['in_upd_1', 'subscription_update']);
+  is((await handleStripeEvent(evt('e_z0', 'invoice.paid', emitted), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_upd_1'), [], 'the referral grant already covers that window');
   // the same 0 € grant written anyway (e.g. before this check existed) is revoked by the revert
   w.grants.push(grant('z0', { level: 'complet', source: 'monthly', amount_cents: 0, stripe_ref: 'in_old_zero',
-    starts_at: T(P), ends_at: T(Q), created_at: new Date(NOW.getTime() + 1000) }));
+    starts_at: new Date(NOW.getTime() + 3000), ends_at: T(Q), created_at: new Date(NOW.getTime() + 4000) }));
   is((await handleStripeEvent(evt('e_zr', 'charge.refunded', clover.charge('ch_z', 'pi_z')), deps(w))).status, 200);
   is(byId(w, 'z0').revoked_at !== null, true);
+  eq(w.grants.filter((g) => g.user_id === 'u1' && g.revoked_at === null && g.ends_at !== null && g.ends_at.getTime() > T(P).getTime()), []);
 });
 
 Deno.test('a 0 € invoice outside any pushed window still writes its grant', async () => {
@@ -1546,4 +1618,559 @@ Deno.test('a charge already fully refunded when its paid event arrives → no re
   const pay = evt('e_f2', 'checkout.session.completed', clover.paySession('cs_f', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
   is((await handleStripeEvent(pay, deps(w2))).status, 200);
   eq([rewards(w2), linkState(w2)], [[], [['linked', null, null]]]);
+});
+
+// ── a refund or dispute processed before the paying event ───────
+Deno.test('dispute first, then checkout → the pass grant is written already revoked, an alert, no referral reward', async () => {
+  const w = refWorld({ subs: {}, disputed: ['pi_cs_d'],
+    charges: { ch_d: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_cs_d', invoiceId: null } } });
+  is((await handleStripeEvent(evt('e_d0', 'charge.dispute.created', clover.dispute('dp_d', 'ch_d', 'pi_cs_d')), deps(w))).status, 200);
+  is(kinds(w).includes('dispute_no_matching_grant'), true);
+  const pay = evt('e_d1', 'checkout.session.completed', clover.paySession('cs_d', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay, deps(w))).status, 200);
+  eq(w.grants.map((g) => [g.stripe_ref, g.revoked_at !== null]), [['pi_cs_d', true]]);
+  is(kinds(w).includes('charge_disputed_before_grant'), true);
+  eq([rewards(w), linkState(w)], [[], [['linked', null, null]]]);
+  // a replay stays idempotent
+  is((await handleStripeEvent(evt('e_d2', 'checkout.session.completed', pay.data.object), deps(w))).status, 200);
+  is(w.grants.length, 1);
+});
+
+Deno.test('refund first, then invoice.paid → the monthly grant is written already revoked, an alert, no referral reward', async () => {
+  const w = refWorld({ fullyRefunded: ['in_rf'], piInvoices: { pi_rf: 'in_rf' } });
+  is((await handleStripeEvent(evt('e_rf0', 'charge.refunded', clover.charge('ch_rf', 'pi_rf')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_rf1', 'invoice.paid', comInvoice('in_rf')), deps(w))).status, 200);
+  eq(w.grants.map((g) => [g.stripe_ref, g.revoked_at !== null]), [['in_rf', true]]);
+  is(kinds(w).includes('charge_refunded_before_grant'), true);
+  eq([rewards(w), linkState(w)], [[], [['linked', null, null]]]);
+  // like a matched refund: the invoice's subscription is canceled and the profile reset
+  eq(w.canceled, ['sub_1']);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+});
+
+Deno.test('dispute first, then invoice.paid → grant written revoked, subscription canceled, profile reset', async () => {
+  const w = refWorld({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true }), profile('r1')],
+    disputed: ['in_dx'],
+    charges: { ch_dx: { customerId: 'cus_u1', refunded: false, paymentIntentId: null, invoiceId: 'in_dx' } },
+  });
+  is((await handleStripeEvent(evt('e_dx0', 'charge.dispute.created', { object: 'dispute', id: 'dp_dx', charge: 'ch_dx', status: 'needs_response' }), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_dx1', 'invoice.paid', comInvoice('in_dx')), deps(w))).status, 200);
+  eq(w.grants.map((g) => [g.stripe_ref, g.revoked_at !== null]), [['in_dx', true]]);
+  eq(w.canceled, ['sub_1']);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+  is(kinds(w).includes('charge_disputed_before_grant'), true);
+});
+
+Deno.test('a disputed charge is never rewarded even when its grant was written live earlier', async () => {
+  const w = refWorld({ disputed: ['in_dd'] });
+  w.grants.push(grant('pre', { level: 'complet', source: 'monthly', stripe_ref: 'in_dd', amount_cents: 1199, starts_at: NOW, ends_at: T(P) }));
+  is((await handleStripeEvent(evt('e_dd', 'invoice.paid', comInvoice('in_dd')), deps(w))).status, 200);
+  eq([rewards(w), linkState(w)], [[], [['linked', null, null]]]);
+});
+
+Deno.test('CANCEL_AT_APPLIED written by the webhook is ≤ 40 characters', () => {
+  is(CANCEL_AT_APPLIED.length <= 40, true);
+});
+
+// ── push tombstones, subscription_update invoices, revert scope, disputes ──
+const deliverEmitted = async (w: World, tag: string) => {
+  let i = 0;
+  for (const inv of [...w.emittedInvoices]) {
+    is((await handleStripeEvent(evt(`${tag}_${++i}`, 'invoice.paid', inv), deps(w))).status, 200);
+  }
+};
+const liveZero = (w: World, userId = 'u1') => w.grants.filter((g) => g.user_id === userId && g.source === 'monthly' && g.amount_cents === 0 && g.revoked_at === null);
+
+Deno.test('push invoice delivered AFTER a refund revert → no grant (tombstone + subscription_update rule)', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] }, piInvoices: { pi_t1: 'in_t1' } });
+  is((await handleStripeEvent(evt('e_t1', 'invoice.paid', comInvoice('in_t1')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_t1r', 'charge.refunded', clover.charge('ch_t1', 'pi_t1')), deps(w))).status, 200);
+  eq(subR1(w).metadata[PUSH_KEY], tomb(P, Q));
+  await deliverEmitted(w, 'e_t1i');
+  is(w.emittedInvoices.length >= 1, true);
+  eq(liveZero(w, 'r1'), []);
+  is(kinds(w).includes('zero_invoice_subscription_update'), true);
+});
+
+Deno.test('push invoice delivered after the in-run revert (link closed before "converted") → no grant', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] } });
+  const d = deps(w);
+  const insert = d.db.insertGrant;
+  d.db.insertGrant = async (row) => {
+    const r = await insert(row);
+    if (row.stripe_ref === `referral:${RF1}:r1`) w.referrals[0].status = 'converted';
+    return r;
+  };
+  is((await handleStripeEvent(evt('e_t2', 'invoice.paid', comInvoice('in_t2')), d)).status, 200);
+  eq(w.subs.cus_u1[0].metadata[PUSH_KEY], tomb(P, Q), 'reverted in the same run');
+  await deliverEmitted(w, 'e_t2i');
+  eq(liveZero(w), []);
+  eq(rewards(w).filter((r) => r[6]), []);
+});
+
+Deno.test('a 0 € invoice whose subscription_update reason is unknown is still matched on a tombstone', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_t3: 'in_t3' } });
+  is((await handleStripeEvent(evt('e_t3', 'invoice.paid', comInvoice('in_t3')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_t3r', 'charge.refunded', clover.charge('ch_t3', 'pi_t3')), deps(w))).status, 200);
+  w.subs.cus_u1[0].status = 'active'; // not canceled, so only the tombstone can match
+  const inv = { ...w.emittedInvoices[0], billing_reason: 'manual' };
+  is((await handleStripeEvent(evt('e_t3i', 'invoice.paid', inv), deps(w))).status, 200);
+  eq(liveZero(w), []);
+});
+
+Deno.test('a 0 € subscription_create trial invoice still writes its grant', async () => {
+  const w = refWorld();
+  const trial = clover.invoice('in_trial0', 'sub_1', 'price_com_m', 'prod_v2', '2026-12-20T10:00:00Z', '2026-12-23T10:00:00Z', 0,
+    { billing_reason: 'subscription_create', created: unix('2026-12-20T10:00:00Z') });
+  is((await handleStripeEvent(evt('e_t4', 'invoice.paid', trial), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_trial0').map((g) => [g.amount_cents, g.revoked_at]), [[0, null]]);
+});
+
+Deno.test('a 0 € invoice on a canceled subscription writes no grant', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'canceled', 'price_com_m')] } });
+  const inv = clover.invoice('in_c0', 'sub_1', 'price_com_m', 'prod_v2', '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z', 0);
+  is((await handleStripeEvent(evt('e_t5', 'invoice.paid', inv), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_c0'), []);
+});
+
+Deno.test('exam cancel_at between from and to: Stripe cuts the push invoice to cancel_at; still recognised, no grant', async () => {
+  const cut = '2027-02-10T00:00:00Z';
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1', { cancel_at: unix(cut) })] } });
+  is((await handleStripeEvent(evt('e_t6', 'invoice.paid', comInvoice('in_t6')), deps(w))).status, 200);
+  eq([w.subs.cus_u1[0].current_period_end, pushes(w).map((u) => u.params.trial_end)], [unix(cut), [unix(Q)]]);
+  const inv = { ...w.emittedInvoices[0], billing_reason: 'manual' }; // matched on the marker, not on the reason
+  const line = ((inv as Record<string, unknown>).lines as { data: { period: { end: number } }[] }).data[0];
+  is(line.period.end, unix(cut));
+  is((await handleStripeEvent(evt('e_t6i', 'invoice.paid', inv), deps(w))).status, 200);
+  eq(liveZero(w), []);
+});
+
+Deno.test('revert: a 0 € grant from another subscription inside the window is not revoked', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_t7: 'in_t7' }, subInvoices: { sub_other: ['in_other0'] } });
+  is((await handleStripeEvent(evt('e_t7', 'invoice.paid', comInvoice('in_t7')), deps(w))).status, 200);
+  w.grants.push(grant('oz', { level: 'complet', source: 'monthly', amount_cents: 0, stripe_ref: 'in_other0',
+    starts_at: new Date(NOW.getTime() + 3000), ends_at: T(Q), created_at: new Date(NOW.getTime() + 4000) }));
+  is((await handleStripeEvent(evt('e_t7r', 'charge.refunded', clover.charge('ch_t7', 'pi_t7')), deps(w))).status, 200);
+  is(byId(w, 'oz').revoked_at, null);
+});
+
+Deno.test('a won dispute no longer blocks: the late paying event writes a live grant', async () => {
+  const w = refWorld({ subs: {}, disputeStatus: { pi_cs_won: 'won' } });
+  const pay = evt('e_t8', 'checkout.session.completed', clover.paySession('cs_won', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay, deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'pi_cs_won').map((g) => g.revoked_at), [null]);
+  const w2 = refWorld({ subs: {}, disputeStatus: { pi_cs_inq: 'warning_closed' } });
+  const pay2 = evt('e_t8b', 'checkout.session.completed', clover.paySession('cs_inq', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay2, deps(w2))).status, 200);
+  eq(w2.grants.filter((g) => g.stripe_ref === 'pi_cs_inq').map((g) => g.revoked_at), [null]);
+  const w3 = refWorld({ subs: {}, disputeStatus: { pi_cs_lost: 'lost' } });
+  const pay3 = evt('e_t8c', 'checkout.session.completed', clover.paySession('cs_lost', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay3, deps(w3))).status, 200);
+  eq(w3.grants.filter((g) => g.stripe_ref === 'pi_cs_lost').map((g) => g.revoked_at !== null), [true]);
+});
+
+Deno.test('upgrade_pass on a refunded or disputed charge converts nothing and alerts', async () => {
+  for (const [list, kind] of [['fullyRefunded', 'refunded'], ['disputed', 'disputed']] as const) {
+    const w = world({ profiles: [profile('u1')], grants: [grant('started', {})], [list]: ['pi_cs_upx'] });
+    const r = await handleStripeEvent(evt(`evt_upx_${kind}`, 'checkout.session.completed',
+      clover.paySession('cs_upx', { level: 'complet', offer: 'upgrade_pass', credit_cents: '700' }, { amount_total: 700 })), deps(w));
+    is(r.status, 200);
+    eq([w.grants.length, byId(w, 'started').ends_at?.toISOString(), byId(w, 'started').revoked_at], [1, '2027-03-01T00:00:00.000Z', null], kind);
+    is(kinds(w).includes(`upgrade_charge_${kind}`), true, kind);
+  }
+});
+
+Deno.test('fake Stripe: over-long metadata keys or values are rejected', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] } });
+  const d = deps(w);
+  let msg = '';
+  try { await d.stripe.updateSubscription('sub_1', { metadata: { ['k'.repeat(41)]: '1' } }); } catch (e) { msg = String(e); }
+  is(msg.includes('Metadata keys can have up to 40 characters'), true);
+  msg = '';
+  try { await d.stripe.updateSubscription('sub_1', { metadata: { k: 'v'.repeat(501) } }); } catch (e) { msg = String(e); }
+  is(msg.includes('Metadata values can have up to 500 characters'), true);
+});
+
+// ── refunds / disputes that match no grant: alert only ───────────
+Deno.test('unmatched dispute: alert only — no revoke, no cancel, one alert row', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('a', {})],
+    subs: { cus_u1: [sub('sub_open', 'active', 'price_com_m')] },
+    charges: { ch_u: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_nomatch', invoiceId: null } },
+  });
+  is((await handleStripeEvent(evt('e_ud', 'charge.dispute.created', clover.dispute('dp_u', 'ch_u', 'pi_nomatch')), deps(w))).status, 200);
+  eq([live(w).map((g) => g.id), w.canceled, w.profileWrites], [['a'], [], []]);
+  eq(kinds(w), ['dispute_no_matching_grant']);
+});
+
+Deno.test('unmatched refund with BILLING_ALERT_EMAIL: the email is sent; a failed send still answers 200', async () => {
+  const w = world({ profiles: [profile('u1')], grants: [grant('a', {})] });
+  const d = { ...deps(w), alertEmail: 'alerts@example.test' };
+  is((await handleStripeEvent(evt('e_ae', 'charge.refunded', clover.charge('ch_ae', 'pi_none')), d)).status, 200);
+  eq(w.emails.map((e) => [e.type, e.email]), [['billing_alert', 'alerts@example.test']]);
+  const w2 = world({ profiles: [profile('u1')], grants: [grant('a', {})] });
+  const d2 = { ...deps(w2), alertEmail: 'alerts@example.test', sendEmail: () => Promise.reject(new Error('send-email 500')) };
+  is((await handleStripeEvent(evt('e_ae2', 'charge.refunded', clover.charge('ch_ae2', 'pi_none')), d2)).status, 200);
+  eq([kinds(w2), live(w2).map((g) => g.id)], [['refund_no_matching_grant'], ['a']]);
+});
+
+// ── renewals after a tombstone, legacy periods, revert read order ──
+const cycleZero = (id: string, subId: string, start: string, end: string, customer: string) =>
+  clover.invoice(id, subId, 'price_com_m', 'prod_v2', start, end, 0, { customer, billing_reason: 'subscription_cycle', created: unix(start) });
+
+Deno.test('tombstone: a later 0 € subscription_cycle renewal for [from, to] still grants', async () => {
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1')] }, piInvoices: { pi_c1: 'in_c1' } });
+  is((await handleStripeEvent(evt('e_c1', 'invoice.paid', comInvoice('in_c1')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_c1r', 'charge.refunded', clover.charge('ch_c1', 'pi_c1')), deps(w))).status, 200);
+  w.subs.cus_u1[0].status = 'active'; // e.g. resubscribed: not canceled
+  is((await handleStripeEvent(evt('e_c1n', 'invoice.paid', cycleZero('in_cyc1', 'sub_1', P, Q, 'cus_u1')), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_cyc1').map((g) => [iso(g.starts_at), iso(g.ends_at), g.revoked_at]), [[iso(T(P)), iso(T(Q)), null]]);
+});
+
+Deno.test('stacked tombstones: a later 0 € subscription_cycle renewal still grants', async () => {
+  const w = twoReferrals();
+  await stackTwo(w);
+  is((await refundU1(w)).status, 200);
+  is((await refundU2(w)).status, 200);
+  is((await handleStripeEvent(evt('e_c2n', 'invoice.paid', cycleZero('in_cyc2', 'sub_r1', P, Q, 'cus_r1')), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_cyc2').map((g) => g.revoked_at), [null]);
+});
+
+Deno.test('tombstone with a cancel_at cut: a later 0 € subscription_cycle renewal still grants', async () => {
+  const cut = '2027-02-10T00:00:00Z';
+  const w = refWorld({ subs: { cus_u1: [renewing('sub_1', { cancel_at: unix(cut) })] }, piInvoices: { pi_c3: 'in_c3' } });
+  is((await handleStripeEvent(evt('e_c3', 'invoice.paid', comInvoice('in_c3')), deps(w))).status, 200);
+  is((await handleStripeEvent(evt('e_c3r', 'charge.refunded', clover.charge('ch_c3', 'pi_c3')), deps(w))).status, 200);
+  w.subs.cus_u1[0].status = 'active';
+  is((await handleStripeEvent(evt('e_c3n', 'invoice.paid', cycleZero('in_cyc3', 'sub_1', P, cut, 'cus_u1')), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_cyc3').map((g) => g.revoked_at), [null]);
+});
+
+const LEGACY_START = unix('2026-06-01T00:00:00Z');
+const legacyYearly = (extra: Partial<World> = {}) => world({
+  profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+  grants: [grant('ly', { level: 'essentiel', source: 'legacy', amount_cents: 0, stripe_ref: `legacy-period-sub_y-${LEGACY_START}`,
+    starts_at: T('2026-06-01T00:00:00Z'), ends_at: T('2027-06-01T00:00:00Z') })],
+  subs: { cus_u1: [sub('sub_y', 'active', null, { productId: CFG.standardProductId })] },
+  piInvoices: { pi_y: 'in_y' },
+  invoicePeriods: { in_y: { subscriptionId: 'sub_y', periodStart: LEGACY_START } },
+  ...extra,
+});
+
+Deno.test('legacy yearly refund matches its legacy-period grant: revoked, subscription canceled, profile reset', async () => {
+  const w = legacyYearly();
+  is((await handleStripeEvent(evt('e_ly', 'charge.refunded', clover.charge('ch_y', 'pi_y')), deps(w))).status, 200);
+  is(byId(w, 'ly').revoked_at !== null, true);
+  eq(w.canceled, ['sub_y']);
+  eq([w.profiles[0].subscription_tier, kinds(w)], ['free', ['access_revoked_refund']]);
+});
+
+Deno.test('legacy yearly dispute on the same invoice: same as the refund', async () => {
+  const w = legacyYearly({ charges: { ch_y: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_y', invoiceId: null } } });
+  is((await handleStripeEvent(evt('e_lyd', 'charge.dispute.created', clover.dispute('dp_y', 'ch_y', 'pi_y')), deps(w))).status, 200);
+  is(byId(w, 'ly').revoked_at !== null, true);
+  eq(w.canceled, ['sub_y']);
+  eq(kinds(w), ['access_revoked_dispute']);
+});
+
+Deno.test('a refund of a legacy-lifetime purchase stays alert-only', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'lifetime' })],
+    grants: [grant('ll2', { level: 'complet', source: 'legacy', ends_at: null, stripe_ref: 'legacy-lifetime-u1' })],
+    subs: { cus_u1: [sub('sub_z', 'active', 'price_com_m')] },
+  });
+  is((await handleStripeEvent(evt('e_ll2', 'charge.refunded', clover.charge('ch_ll2', 'pi_lifetime_old')), deps(w))).status, 200);
+  eq([live(w).map((g) => g.id), w.canceled, kinds(w)], [['ll2'], [], ['refund_no_matching_grant']]);
+});
+
+Deno.test('revert: listInvoiceIds failing on the first attempt → the retry still does the 0 € cleanup', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] }, piInvoices: { pi_li: 'in_li' }, subInvoices: { sub_r1: ['in_zero_li'] } });
+  is((await handleStripeEvent(evt('e_li', 'invoice.paid', comInvoice('in_li')), deps(w))).status, 200);
+  w.grants.push(grant('zli', { user_id: 'r1', level: 'complet', source: 'monthly', amount_cents: 0, stripe_ref: 'in_zero_li',
+    starts_at: new Date(NOW.getTime() + 3000), ends_at: T(Q), created_at: new Date(NOW.getTime() + 4000) }));
+  const d = deps(w);
+  d.stripe.listInvoiceIds = () => Promise.reject(new Error('stripe down'));
+  const refund = evt('e_lir', 'charge.refunded', clover.charge('ch_li', 'pi_li'));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  is((await handleStripeEvent(refund, deps(w))).status, 200);
+  is(byId(w, 'zli').revoked_at !== null, true);
+  eq(subR1(w).metadata[PUSH_KEY], tomb(P, Q));
+});
+
+// ── legacy-period refunds, revert retries, profile reset, inquiries ─────────────────────────────────────────────────────
+Deno.test('legacy-period ref is always matched when the invoice is known: invoice grant and legacy-period row both revoked', async () => {
+  const w = legacyYearly();
+  w.grants.push(grant('liy', { level: 'essentiel', source: 'legacy', amount_cents: 7990, stripe_ref: 'in_y',
+    starts_at: T('2026-06-01T00:00:00Z'), ends_at: T('2027-06-01T00:00:00Z') }));
+  is((await handleStripeEvent(evt('e_ly2', 'charge.refunded', clover.charge('ch_y2', 'pi_y', true, { invoice: 'in_y' })), deps(w))).status, 200);
+  eq([byId(w, 'ly').revoked_at !== null, byId(w, 'liy').revoked_at !== null], [true, true]);
+});
+
+// Revert retry safety: A (rf1, P→Q) and B (rf2, Q→R) stacked on sub_r1, plus A's 0 € grant.
+const stackedWithZero = async () => {
+  const w = twoReferrals();
+  w.subInvoices = { sub_r1: ['in_zero_a'] };
+  await stackTwo(w);
+  w.grants.push(grant('za', { user_id: 'r1', level: 'complet', source: 'monthly', amount_cents: 0, stripe_ref: 'in_zero_a',
+    starts_at: new Date(NOW.getTime() + 3000), ends_at: T(Q), created_at: new Date(NOW.getTime() + 4000) }));
+  return w;
+};
+const expectFirstRevertDone = (w: World) => {
+  eq([subR1(w).current_period_end, subR1(w).metadata], [unix(PB), { [keyOf(RF2)]: marker(P, PB), [PUSH_KEY]: tomb(P, Q) }]);
+  eq(r1Rewards(w), [[`referral:${RF1}:r1`, iso(T(P)), iso(T(Q)), false], [`referral:${RF2}:r1`, iso(T(P)), iso(T(PB)), true]]);
+  is(byId(w, 'za').revoked_at !== null, true);
+};
+
+Deno.test('revert retry: the Stripe update throws once → the retry completes, nothing shifted twice', async () => {
+  const w = await stackedWithZero();
+  const d = deps(w);
+  let failed = false;
+  const update = d.stripe.updateSubscription;
+  d.stripe.updateSubscription = (id, params) => {
+    if (id === 'sub_r1' && !failed) { failed = true; return Promise.reject(new Error('stripe down')); }
+    return update(id, params);
+  };
+  const refund = evt('e_rr1', 'charge.refunded', clover.charge('ch_1', 'pi_1'));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  is((await handleStripeEvent(refund, deps(w))).status, 200);
+  expectFirstRevertDone(w);
+});
+
+Deno.test('revert retry: a DB step throws after a partial run → the retry completes correctly', async () => {
+  const w = await stackedWithZero();
+  const d = deps(w);
+  const updateGrant = d.db.updateGrant;
+  let failed = false;
+  d.db.updateGrant = (id, patch) => {
+    if (id === 'za' && patch.revoked_at && !failed) { failed = true; return Promise.reject(new Error('db down')); }
+    return updateGrant(id, patch);
+  };
+  const refund = evt('e_rr2', 'charge.refunded', clover.charge('ch_1', 'pi_1'));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  is((await handleStripeEvent(refund, deps(w))).status, 200);
+  expectFirstRevertDone(w);
+});
+
+Deno.test('blocked pass charge: a legacy Standard subscriber with a live legacy-period grant keeps the profile tier', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('lp', { level: 'essentiel', source: 'legacy', amount_cents: 0, stripe_ref: 'legacy-period-sub_s-1',
+      starts_at: T('2026-12-01T00:00:00Z'), ends_at: T('2027-01-01T00:00:00Z') })],
+    disputed: ['pi_cs_bp'],
+  });
+  const pay = evt('e_bp', 'checkout.session.completed', clover.paySession('cs_bp', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay, deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'pi_cs_bp').map((g) => g.revoked_at !== null), [true]);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed, tierWrites(w)], ['standard', true, []]);
+});
+
+Deno.test('blocked charge: a user with no grant left is reset', async () => {
+  const w = world({ profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })], disputed: ['pi_cs_bn'] });
+  const pay = evt('e_bn', 'checkout.session.completed', clover.paySession('cs_bn', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay, deps(w))).status, 200);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+});
+
+const inquiry = (id: string, charge: string, pi: string, status = 'warning_needs_response') =>
+  ({ object: 'dispute', id, charge, payment_intent: pi, status });
+
+Deno.test('an inquiry dispute event: alert only — no revoke, no cancel', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('p', { stripe_ref: 'pi_inq' })],
+    subs: { cus_u1: [sub('sub_i', 'active', 'price_com_m')] },
+    charges: { ch_inq: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_inq', invoiceId: null } },
+  });
+  const d = deps(w);
+  const logs: string[] = [];
+  d.log = (m) => logs.push(m);
+  is((await handleStripeEvent(evt('e_inq', 'charge.dispute.created', inquiry('dp_inq', 'ch_inq', 'pi_inq')), d)).status, 200);
+  eq([live(w).map((g) => g.id), w.canceled, w.profileWrites, kinds(w)], [['p'], [], [], ['dispute_inquiry']]);
+  is(logs.some((l) => l.includes('"type":"billing_alert"') && l.includes('"kind":"dispute_inquiry"')), true);
+  const w2 = world({ profiles: [profile('u1')], grants: [grant('p', { stripe_ref: 'pi_inq2' })] });
+  is((await handleStripeEvent(evt('e_inq2', 'charge.dispute.created', inquiry('dp_inq2', 'ch_x', 'pi_inq2', 'warning_under_review')), deps(w2))).status, 200);
+  eq([live(w2).map((g) => g.id), kinds(w2)], [['p'], ['dispute_inquiry']]);
+});
+
+Deno.test('an inquiry first, then the paying event → live grant', async () => {
+  const w = refWorld({ subs: {}, disputeStatus: { pi_cs_iq: 'warning_needs_response' } });
+  is((await handleStripeEvent(evt('e_iq0', 'charge.dispute.created', inquiry('dp_iq', 'ch_iq', 'pi_cs_iq')), deps(w))).status, 200);
+  const pay = evt('e_iq1', 'checkout.session.completed', clover.paySession('cs_iq', { supabase_user_id: 'u1', level: 'complet', offer: 'pass_3m' }));
+  is((await handleStripeEvent(pay, deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'pi_cs_iq').map((g) => g.revoked_at), [null]);
+});
+
+Deno.test('a real dispute (needs_response) keeps revoking and canceling', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('p', { stripe_ref: 'pi_real' })],
+    subs: { cus_u1: [sub('sub_rd', 'active', 'price_com_m')] },
+    charges: { ch_real: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_real', invoiceId: null } },
+  });
+  is((await handleStripeEvent(evt('e_real', 'charge.dispute.created', inquiry('dp_real', 'ch_real', 'pi_real', 'needs_response')), deps(w))).status, 200);
+  eq([live(w).map((g) => g.id), w.canceled, kinds(w)], [[], ['sub_rd'], ['access_revoked_dispute']]);
+});
+
+// ── refund ordering, failure alerts, dispute updates ─────────────────────────────────────────────────────
+Deno.test('refund: the referred user\'s Stripe revert throws → own grant revoked, subscription canceled, 500 for retry, alert row', async () => {
+  // The push sits on a subscription under another customer, so it is still open after the cancel.
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_other: [renewing('sub_o')] },
+    piInvoices: { pi_f1: 'in_f1' } });
+  is((await handleStripeEvent(evt('e_f1', 'invoice.paid', comInvoice('in_f1')), deps(w))).status, 200);
+  // record the push on the row as if made on sub_o
+  const o = w.subs.cus_other[0];
+  Object.assign(o, { metadata: { [PUSH_KEY]: marker(P, Q) }, status: 'trialing', trial_end: unix(Q), current_period_end: unix(Q) });
+  Object.assign(w.referrals[0], { referred_push_sub: 'sub_o', referred_push_from: T(P), referred_push_to: T(Q) });
+  const d = deps(w);
+  d.stripe.updateSubscription = () => Promise.reject(new Error('stripe down'));
+  is((await handleStripeEvent(evt('e_f1r', 'charge.refunded', clover.charge('ch_f1', 'pi_f1')), d)).status, 500);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_f1').map((g) => g.revoked_at !== null), [true]);
+  eq(w.canceled, ['sub_1']);
+  eq(w.alerts.map((a) => [a.eventId, a.kind]), [['e_f1r', 'refund_handling_failed']]);
+  is(String(w.alerts[0].details.error).includes('stripe down'), true);
+  eq([w.alerts[0].details.charge, w.alerts[0].details.payment_intent], ['ch_f1', 'pi_f1']);
+});
+
+Deno.test('refund: the referrer\'s revert throws → alert row written once, 500', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] },
+    piInvoices: { pi_f2: 'in_f2' } });
+  is((await handleStripeEvent(evt('e_f2', 'invoice.paid', comInvoice('in_f2')), deps(w))).status, 200);
+  const d = deps(w);
+  d.stripe.updateSubscription = () => Promise.reject(new Error('stripe down'));
+  const refund = evt('e_f2r', 'charge.refunded', clover.charge('ch_f2', 'pi_f2'));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  is((await handleStripeEvent(refund, d)).status, 500);
+  eq(w.alerts.filter((a) => a.kind === 'refund_handling_failed').map((a) => a.eventId), ['e_f2r'], 'once per event id');
+});
+
+Deno.test('a failing alert write never masks the original error (still 500)', async () => {
+  const w = refWorld({ subs: { cus_u1: [sub('sub_1', 'active', 'price_com_m', { cancel_at_period_end: true })], cus_r1: [renewing('sub_r1')] },
+    piInvoices: { pi_f3: 'in_f3' } });
+  is((await handleStripeEvent(evt('e_f3', 'invoice.paid', comInvoice('in_f3')), deps(w))).status, 200);
+  const d = deps(w);
+  d.stripe.updateSubscription = () => Promise.reject(new Error('stripe down'));
+  d.db.insertAlert = () => Promise.reject(new Error('db down'));
+  is((await handleStripeEvent(evt('e_f3r', 'charge.refunded', clover.charge('ch_f3', 'pi_f3')), d)).status, 500);
+});
+
+Deno.test('refund of a legacy premium user holding a referral grant → both revoked, profile reset (grants re-read)', async () => {
+  const w = refWorld({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true }), profile('r1')],
+    referrals: [referral({ status: 'converted', reward_ref: 'in_lp', converted_at: T('2026-12-16T00:00:00Z') })],
+    piInvoices: { pi_lp: 'in_lp' },
+    grants: [
+      grant('lp', { level: 'complet', source: 'legacy', stripe_ref: 'in_lp', amount_cents: 1099 }),
+      grant('lpr', { level: 'complet', source: 'referral', amount_cents: 0, stripe_ref: `referral:${RF1}:u1`, starts_at: T('2027-03-01T00:00:00Z'), ends_at: T('2027-04-01T00:00:00Z') }),
+    ],
+  });
+  is((await handleStripeEvent(evt('e_lp', 'charge.refunded', clover.charge('ch_lp', 'pi_lp')), deps(w))).status, 200);
+  eq([byId(w, 'lp').revoked_at !== null, byId(w, 'lpr').revoked_at !== null], [true, true]);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+});
+
+Deno.test('refund of an upgrade that un-revokes the essentiel pass → the profile is kept (grants re-read)', async () => {
+  const w = world({ profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })], grants: [
+    grant('next', { source: 'extension', starts_at: T('2027-03-01T00:00:00Z'), ends_at: T('2027-04-01T00:00:00Z'), stripe_ref: 'pi_next' }),
+  ] });
+  await handleStripeEvent(evt('e_up7', 'checkout.session.completed',
+    clover.paySession('cs_up7', { level: 'complet', offer: 'upgrade_pass', credit_cents: '700' }, { amount_total: 700, payment_intent: 'pi_up7' })), deps(w));
+  is(byId(w, 'next').revoked_at !== null, true);
+  is((await handleStripeEvent(evt('e_up7r', 'charge.refunded', clover.charge('ch_up7', 'pi_up7')), deps(w))).status, 200);
+  is(byId(w, 'next').revoked_at, null);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['standard', true]);
+});
+
+Deno.test('legacy renewal refunded before invoice.paid → grant revoked, backfill revoked, profile reset', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'standard', is_subscribed: true })],
+    grants: [grant('bf', { source: 'legacy', amount_cents: 0, stripe_ref: 'legacy-sub-u1', starts_at: T('2026-12-01T00:00:00Z'), ends_at: T('2027-01-05T00:00:00Z') })],
+    subs: { cus_u1: [sub('sub_leg', 'active', null, { productId: CFG.standardProductId })] },
+    fullyRefunded: ['in_legr'],
+  });
+  const inv = clover.invoice('in_legr', 'sub_leg', 'price_old', CFG.standardProductId, '2026-12-20T10:00:00Z', '2027-01-20T10:00:00Z', 799);
+  is((await handleStripeEvent(evt('e_legr', 'invoice.paid', inv), deps(w))).status, 200);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_legr').map((g) => g.revoked_at !== null), [true]);
+  is(byId(w, 'bf').revoked_at !== null, true);
+  eq([w.profiles[0].subscription_tier, w.canceled], ['free', ['sub_leg']]);
+});
+
+const disputeUpdated = (id: string, status: string, prev: string, charge = 'ch_du', pi = 'pi_du'): StripeEventLite => ({
+  id, type: 'charge.dispute.updated',
+  data: { object: { object: 'dispute', id: 'dp_du', charge, payment_intent: pi, status }, previous_attributes: { status: prev } },
+});
+const disputeWorld = () => world({
+  profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+  grants: [grant('p', { stripe_ref: 'pi_du' })],
+  subs: { cus_u1: [sub('sub_du', 'active', 'price_com_m')] },
+  charges: { ch_du: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_du', invoiceId: null } },
+});
+
+Deno.test('charge.dispute.updated: an inquiry escalated to a dispute revokes, like a new dispute', async () => {
+  const w = disputeWorld();
+  is((await handleStripeEvent(disputeUpdated('e_du1', 'needs_response', 'warning_under_review'), deps(w))).status, 200);
+  eq([live(w).map((g) => g.id), w.canceled, kinds(w)], [[], ['sub_du'], ['access_revoked_dispute']]);
+});
+
+Deno.test('charge.dispute.updated: needs_response → under_review, or → won, does nothing', async () => {
+  for (const [status, prev] of [['under_review', 'needs_response'], ['won', 'under_review'], ['warning_closed', 'warning_needs_response']]) {
+    const w = disputeWorld();
+    is((await handleStripeEvent(disputeUpdated(`e_du_${status}`, status, prev), deps(w))).status, 200);
+    eq([live(w).map((g) => g.id), w.canceled, w.alerts], [['p'], [], []], `${prev} → ${status}`);
+  }
+});
+
+// ── profile reset timing, subscriptions newer than the event ─────────────────────────────────────────────────────
+const EVENT_AT = unix('2026-12-20T09:00:00Z');
+const at = (e: StripeEventLite, created = EVENT_AT): StripeEventLite => ({ ...e, created });
+
+Deno.test('refund: revokeReferralReward failing every time → the profile is still reset, 500, alert row', async () => {
+  const w = refWorld({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true }), profile('r1')],
+    referrals: [referral({ status: 'converted', reward_ref: 'in_e1', converted_at: T('2026-12-16T00:00:00Z') })],
+    piInvoices: { pi_e1: 'in_e1' },
+    grants: [grant('e1', { level: 'complet', source: 'monthly', stripe_ref: 'in_e1', amount_cents: 1199 })],
+  });
+  const d = deps(w);
+  const list = d.stripe.listSubscriptions;
+  d.stripe.listSubscriptions = (c) => (c === 'cus_r1' ? Promise.reject(new Error('stripe down')) : list(c));
+  const refund = evt('e_e1r', 'charge.refunded', clover.charge('ch_e1', 'pi_e1'));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  is((await handleStripeEvent(refund, d)).status, 500);
+  eq([w.profiles[0].subscription_tier, w.profiles[0].is_subscribed], ['free', false]);
+  eq(w.canceled, ['sub_1']);
+  eq(kinds(w), ['refund_handling_failed']);
+});
+
+Deno.test('refund retried after the user bought a new subscription: the old one is canceled on the first run, the new one never', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('p', { stripe_ref: 'pi_n' })],
+    subs: { cus_u1: [sub('sub_old', 'active', 'price_com_m', { created: EVENT_AT - 86_400 })] },
+  });
+  const d = deps(w);
+  let fail = true;
+  const upd = d.db.updateProfile;
+  d.db.updateProfile = (id, patch) => { if (fail) { fail = false; return Promise.reject(new Error('db 500')); } return upd(id, patch); };
+  const refund = at(evt('e_n1', 'charge.refunded', clover.charge('ch_n', 'pi_n')));
+  is((await handleStripeEvent(refund, d)).status, 500);
+  eq(w.canceled, ['sub_old']);
+  w.subs.cus_u1.push(sub('sub_new', 'active', 'price_com_m', { created: EVENT_AT + 3600 }));
+  is((await handleStripeEvent(refund, d)).status, 200);
+  eq(w.canceled, ['sub_old'], 'the new subscription is left alone');
+  is(kinds(w).includes('subscription_newer_than_event'), true);
+});
+
+Deno.test('escalated inquiry, then a new charge.dispute.created: a subscription bought after the events is never canceled', async () => {
+  const w = world({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true })],
+    grants: [grant('p', { stripe_ref: 'pi_du' })],
+    subs: { cus_u1: [sub('sub_old', 'active', 'price_com_m', { created: EVENT_AT - 86_400 }),
+      sub('sub_new', 'active', 'price_com_m', { created: EVENT_AT + 3600 })] },
+    charges: { ch_du: { customerId: 'cus_u1', refunded: false, paymentIntentId: 'pi_du', invoiceId: null } },
+  });
+  is((await handleStripeEvent(at(disputeUpdated('e_x1', 'needs_response', 'warning_under_review')), deps(w))).status, 200);
+  is((await handleStripeEvent(at(evt('e_x2', 'charge.dispute.created', clover.dispute('dp_x2', 'ch_du', 'pi_du'))), deps(w))).status, 200);
+  eq(w.canceled, ['sub_old']);
 });

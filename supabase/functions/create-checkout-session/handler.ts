@@ -178,7 +178,8 @@ export const CONSENT_MESSAGE =
 export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
   const line_items = 'priceId' in p.line
     ? [{ price: p.line.priceId, quantity: 1 }]
-    : [{ price_data: { currency: 'eur', unit_amount: p.line.amountCents, product_data: { name: p.line.name } }, quantity: 1 }];
+    // tax_behavior 'inclusive': the amount is the TTC price shown to the buyer (as on the catalogue prices).
+    : [{ price_data: { currency: 'eur', unit_amount: p.line.amountCents, tax_behavior: 'inclusive', product_data: { name: p.line.name } }, quantity: 1 }];
   const common = {
     customer: p.customerId,
     client_reference_id: p.userId,

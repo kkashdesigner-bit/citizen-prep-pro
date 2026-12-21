@@ -7,10 +7,18 @@
 //   - cancel_at_period_end is true (Settings "cancel" and the Stripe portal set it), or
 //   - metadata gocivique_ends_with_period is '1' (durable flag set by stripe-portal's
 //     cancel and by stripe-webhook when a pass purchase ends the monthly), or
-//   - cancel_at equals current_period_end (an end-of-period cancel expressed as cancel_at).
+//   - a live referral push runs past the current period end (see pushedPastPeriodEnd).
+// Every path that ends a subscription with its period sets one of these two.
 // Every other cancel_at on a running monthly is an exam-date cancel_at
 // (set at checkout via gocivique_cancel_at, or by this action) and may be
 // moved or cleared.
+//
+// cancel_at == current_period_end is NOT a sign of "ends with its period": Stripe
+// answers any cancel_at inside the current period by shortening current_period_end
+// to cancel_at at once, so an in-period exam date always looks like that. Moving
+// such a cancel_at later sets it beyond the shortened period end, which Stripe
+// accepts; clearing it removes it. Either way Stripe does not lengthen the shortened
+// period again: the next period (and its invoice) starts at the shortened end.
 
 import { examCancelAt } from '../_shared/pricing.ts';
 
@@ -35,7 +43,24 @@ export function syncBlocked(sub: SyncSub, isLegacyYearly: boolean): boolean {
   if (isLegacyYearly) return true;
   if (sub.cancel_at_period_end) return true;
   if (sub.metadata?.[ENDS_WITH_PERIOD] === '1') return true;
-  return sub.cancel_at !== null && sub.current_period_end !== null && sub.cancel_at === sub.current_period_end;
+  return pushedPastPeriodEnd(sub);
+}
+
+/**
+ * True when a live referral push (stripe-webhook's `gc_rp_<referral>` marker,
+ * '<from>:<to>:<at>'; a reverted push's 'r:…' tombstone does not count) runs past the
+ * current period end: an exam cancel_at cut the free month. Moving or clearing cancel_at
+ * then would start the next paid period inside that free month, so the sync leaves the
+ * subscription alone (held while the exam-date model is reviewed).
+ */
+function pushedPastPeriodEnd(sub: SyncSub): boolean {
+  if (sub.current_period_end === null) return false;
+  for (const [k, v] of Object.entries(sub.metadata ?? {})) {
+    if (!k.startsWith('gc_rp_')) continue;
+    const m = /^(\d+):(\d+):(\d+)$/.exec(v);
+    if (m && Number(m[2]) > sub.current_period_end) return true;
+  }
+  return false;
 }
 
 /**

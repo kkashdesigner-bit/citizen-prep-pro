@@ -1,5 +1,6 @@
 import { eq, is } from '../_test/assert.ts';
 import type { SubscriptionLite } from './billing.ts';
+import { type CheckoutState, decideCheckout } from './decide.ts';
 import {
   type CheckoutDeps,
   createCheckout,
@@ -422,7 +423,7 @@ Deno.test('stripeSessionBody (subscription): no cancel_at, gocivique_cancel_at i
 Deno.test('stripeSessionBody (payment): price or price_data, metadata on session and payment intent', () => {
   const md = { supabase_user_id: 'u1', level: 'complet', offer: 'lifetime', credit_cents: '1199' };
   const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' }, trialDays: 0, cancelAt: null, metadata: md });
-  eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
+  eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
   eq([b.mode, b.metadata, b.payment_intent_data], ['payment', md, { metadata: md }]);
   is('subscription_data' in b, false);
   const p = stripeSessionBody({ ...base, mode: 'payment', line: { priceId: 'price_ess_p3' }, trialDays: 0, cancelAt: null, metadata: md });
@@ -571,4 +572,48 @@ Deno.test('ledgerState accepts referral grants (a free complet month from a refe
   );
   eq(s.activeBySource, [{ source: 'referral', level: 'complet' }]);
   eq([s.grantsForUpgrade, s.paymentsLast30d, s.lastSubscriptionLevel], [[], [0], null]);
+});
+
+Deno.test('every price_data sets tax_behavior inclusive (prices are shown TTC)', () => {
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: { amountCents: 5800, name: 'x' }, trialDays: 0, cancelAt: null,
+    metadata: { offer: 'lifetime' } });
+  const items = b.line_items as { price_data?: Record<string, unknown> }[];
+  for (const i of items) if (i.price_data) is(i.price_data.tax_behavior, 'inclusive');
+  is(items.some((i) => i.price_data), true);
+});
+
+Deno.test('Stripe metadata limits: every key ≤ 40 characters and value ≤ 500 for every session the checkout builds', () => {
+  const now = new Date('2026-12-20T10:00:00Z');
+  const state = (p: Partial<CheckoutState> = {}): CheckoutState => ({
+    userId: '00000000-0000-4000-8000-000000000000', level: 'free', accessUntil: null, source: null, legacyLifetime: false,
+    activeBySource: [], examDate: '2027-03-15', now, grantsForUpgrade: [], paymentsLast30d: [], trialUsed: false,
+    hasOpenStripeSubscription: false, ...p,
+  });
+  const cases: [CheckoutState, string][] = [
+    [state(), 'monthly'],
+    [state({ level: 'essentiel', accessUntil: new Date(now.getTime() + 86_400_000), source: 'subscription',
+      activeBySource: [{ source: 'legacy', level: 'essentiel' }] }), 'pass_3m'],
+    [state({ level: 'complet', accessUntil: new Date(now.getTime() + 86_400_000), source: 'pass',
+      activeBySource: [{ source: 'pass_3m', level: 'complet' }] }), 'extension'],
+    [state({ paymentsLast30d: [1199] }), 'lifetime'],
+    [state(), 'lifetime'],
+  ];
+  let checked = 0;
+  for (const [st, offer] of cases) {
+    const d = decideCheckout(st, { level: 'complet', offer });
+    if (d.kind === 'error') throw new Error(`${offer}: ${d.code}`);
+    const line = d.kind === 'payment' && d.amountCents !== undefined ? { amountCents: d.amountCents, name: 'x' } : { priceId: 'price_x' };
+    const b = stripeSessionBody({ ...base, mode: d.kind, line, trialDays: d.kind === 'subscription' ? d.trialDays : 0,
+      cancelAt: d.kind === 'subscription' ? d.cancelAt : null, metadata: d.metadata });
+    const all = [b.metadata, (b.payment_intent_data as { metadata?: unknown } | undefined)?.metadata,
+      (b.subscription_data as { metadata?: unknown } | undefined)?.metadata].filter(Boolean) as Record<string, string>[];
+    for (const m of all) {
+      for (const [k, v] of Object.entries(m)) {
+        is(k.length <= 40, true, `key ${k}`);
+        is(String(v).length <= 500, true, `value of ${k}`);
+        checked++;
+      }
+    }
+  }
+  is(checked > 0, true);
 });
