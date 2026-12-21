@@ -157,3 +157,11 @@ After an expert-council review: Essentiel extension 6,99 € (Complet stays 9,99
 The monthly plan renews in whole billing periods and stops at the end of the billing period that contains the exam date. A period is never shortened or charged partially, and no period starts after the exam. Postponing the exam moves the stop to a later period end; clearing it lets the plan renew normally. This replaces "cancel_at = 00:00 Paris the day after the exam" in sections 3–4 and the plan.
 
 Also decided 2026-12-21: refunds and disputes are reviewed, and access follows the outcome; the Stripe customer portal allows cancel and payment-method changes only.
+
+## 12. Amendment 2026-12-21: the customer decides when monthly stops (owner: "they decide when to stop their subscription because there are persons that keep learning even after their exams")
+
+The monthly plan renews every billing period until the customer cancels it (from the app or the Stripe portal). The exam date never stops, shortens or schedules the end of a subscription: no `cancel_at` is set from the exam date, at checkout, in the webhook, in the portal, or by a one-off job on legacy subscriptions. This replaces section 11, the exam-date rules for monthly plans in sections 3–4 and the plan, and the anti-goal "charging anyone after their exam date without them choosing it" (keeping the plan running is the customer's choice).
+
+Unchanged: the exam date still drives the recommendation (under 35 days → Mensuel), the Jour J countdown, and pass coverage messages. Cancelling stays within 3 clicks, takes effect at the end of the paid period, and is never prorated. A referral reward still pushes the next monthly charge back by one month.
+
+Copy: the Mensuel card no longer says "S'arrête après votre examen"; it says it can be cancelled at any time, with the 3-day trial. The "plan ended after the exam" email is dropped.
