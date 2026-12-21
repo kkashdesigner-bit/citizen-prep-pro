@@ -7,7 +7,6 @@ import { Label } from '@/components/ui/label';
 import { useAuth } from '@/hooks/useAuth';
 import { useResumeCheckout } from '@/hooks/useResumeCheckout';
 import { useUserProfile, GoalType, LevelType, TimelineType, GOAL_TO_LEVEL } from '@/hooks/useUserProfile';
-import { syncExamDate } from '@/lib/syncExamDate';
 import { supabase } from '@/integrations/supabase/client';
 import {
   Check, ArrowRight, Target, Clock, Zap, ChevronLeft,
@@ -76,7 +75,7 @@ export default function Onboarding() {
   const handleComplete = async () => {
     setSaving(true);
     // Save to user_profile
-    const saved = await saveProfile({
+    await saveProfile({
       first_name: data.first_name || null,
       avatar_url: data.avatar_url,
       goal_type: data.goal_type,
@@ -85,8 +84,6 @@ export default function Onboarding() {
       exam_date: data.exam_date,
       onboarding_completed: true,
     });
-    // A subscription bought before onboarding learns the exam date (fire-and-forget).
-    if (saved && data.exam_date) void syncExamDate();
     // Also sync avatar + display name to profiles table
     if (user) {
       await supabase.from('profiles').update({

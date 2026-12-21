@@ -111,7 +111,7 @@ export default function PlanCard({
         )}
 
         {kind === 'pass' && (
-          <AccessChip kind={kind} examDate={examDate} onExtend={onCheckout} busyOffer={busyOffer} showConsent={false} className="mt-4" />
+          <AccessChip kind={kind} examDate={examDate} onExtend={onCheckout} busyOffer={busyOffer} showConsent={false} showCancelLink={false} className="mt-4" />
         )}
 
         {monthly && cancelPending && (

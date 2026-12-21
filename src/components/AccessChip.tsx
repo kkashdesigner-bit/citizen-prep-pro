@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { AlertTriangle, CalendarCheck, Clock, Infinity as InfinityIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -6,6 +7,7 @@ import { usePlanCheckout } from '@/hooks/usePlanCheckout';
 import { SOLD, formatEur, formatLongDate } from '@/lib/pricing';
 import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
+import { SETTINGS_CANCEL_PATH } from '@/lib/settingsTabs';
 import type { AccessKind } from '@/hooks/useAccessKind';
 import type { CheckoutOffer, CheckoutSelection } from '@/lib/checkout';
 import ConsentNotice from '@/components/pricing/ConsentNotice';
@@ -33,12 +35,27 @@ interface AccessChipProps {
    * yes, for the dashboard). Settings passes false: its card shows it once.
    */
   showConsent?: boolean;
+  /**
+   * Monthly only: the subscription is set to end at the period end (no
+   * renewal) → "Actif jusqu'au {date}" and no cancel link.
+   */
+  cancelPending?: boolean;
+  /** Monthly only: the billing period end (stripe-portal); falls back to accessUntil. */
+  periodEnd?: Date | null;
+  /**
+   * Monthly only: a small "Résilier" link to the cancel confirmation in
+   * Settings (default: yes, for the dashboard). Settings passes false: its
+   * card has the cancel button already.
+   */
+  showCancelLink?: boolean;
 }
 
 /**
  * How long the user's paid access lasts, read from get_my_access:
  * - lifetime → "Accès à vie";
- * - monthly → "Renouvellement le {date}";
+ * - monthly → "Renouvellement le {date}" (next renewal; the subscription
+ *   renews every month until cancelled, whatever the exam date) with a
+ *   "Résilier" link, or "Actif jusqu'au {date}" once a cancellation is pending;
  * - pass → "Accès jusqu'au {date}", plus, while the pass is running, a
  *   warning when it ends before the exam and an extension button (Stripe
  *   Checkout, Complet 'extension' at every level — only Complet is sold) when
@@ -48,6 +65,7 @@ interface AccessChipProps {
  */
 export default function AccessChip({
   kind, examDate, className, onExtend, busyOffer: sharedBusy = null, showConsent = true,
+  cancelPending = false, periodEnd = null, showCancelLink = true,
 }: AccessChipProps) {
   const { t, language } = useLanguage();
   const { level, accessUntil, isLifetime, loading } = useSubscription();
@@ -68,10 +86,30 @@ export default function AccessChip({
       </span>
     );
   }
+  if (kind === 'monthly') {
+    const end = periodEnd ?? accessUntil;
+    if (!end) return null;
+    const text = t(cancelPending ? 'access.chip.activeUntil' : 'access.chip.renews')
+      .replace('{date}', formatLongDate(end, language));
+    return (
+      <span className={cn(pill, 'border-slate-200 bg-white text-slate-700', className)}>
+        <CalendarCheck className="h-3.5 w-3.5 shrink-0 text-[#0055A4]" aria-hidden />
+        <span>{text}</span>
+        {!cancelPending && showCancelLink && (
+          <Link
+            to={SETTINGS_CANCEL_PATH}
+            className="font-semibold text-slate-500 underline underline-offset-2 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0055A4]/40 rounded"
+          >
+            {t('access.chip.cancel')}
+          </Link>
+        )}
+      </span>
+    );
+  }
   if (!accessUntil) return null;
 
   const formatted = formatLongDate(accessUntil, language);
-  const dateText = <span>{t(kind === 'monthly' ? 'access.chip.renews' : 'access.chip.until').replace('{date}', formatted)}</span>;
+  const dateText = <span>{t('access.chip.until').replace('{date}', formatted)}</span>;
   const plain = (
     <span className={cn(pill, 'border-slate-200 bg-white text-slate-700', className)}>
       <CalendarCheck className="h-3.5 w-3.5 shrink-0 text-[#0055A4]" aria-hidden />

@@ -9,7 +9,9 @@ const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter });
 const DICT: Record<string, string> = {
   'access.chip.lifetime': 'Accès à vie',
   'access.chip.until': "Accès jusqu'au {date}",
-  'access.chip.renews': "Période en cours jusqu'au {date}",
+  'access.chip.renews': 'Renouvellement le {date}',
+  'access.chip.activeUntil': "Actif jusqu'au {date}",
+  'access.chip.cancel': 'Résilier',
   'access.chip.endsBeforeExam': 'Votre pass se termine avant votre examen',
   'access.chip.extend': 'Prolonger',
   'access.chip.extendMonth': "Prolonger d'un mois – {price}",
@@ -113,12 +115,53 @@ describe('AccessChip', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('monthly with the exam after the renewal date: renewal date only, no warning, no button', () => {
+  it('monthly: "Renouvellement le {date}" from accessUntil, no exam warning, no button', () => {
     sub = paid('complet', '2027-01-15T12:00:00Z');
-    render(<AccessChip kind="monthly" examDate="2027-05-20" />);
-    expect(screen.getByText("Période en cours jusqu'au 15 janvier 2027")).toBeInTheDocument();
+    render(<AccessChip kind="monthly" examDate="2027-01-12" />);
+    expect(screen.getByText('Renouvellement le 15 janvier 2027')).toBeInTheDocument();
+    expect(screen.queryByText(/jusqu'au/)).toBeNull();
     expect(screen.queryByText('Votre pass se termine avant votre examen')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('monthly on the dashboard: a "Résilier" link to the cancel confirmation in Settings', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="monthly" examDate="2027-05-20" />);
+    expect(screen.getByRole('link', { name: 'Résilier' })).toHaveAttribute('href', '/settings?tab=subscription&cancel=1');
+  });
+
+  it('monthly with showCancelLink={false}: renewal date, no link', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="monthly" showCancelLink={false} />);
+    expect(screen.getByText('Renouvellement le 15 janvier 2027')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('monthly: the billing period end wins over accessUntil for the renewal date', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="monthly" periodEnd={new Date('2027-02-03T12:00:00Z')} />);
+    expect(screen.getByText('Renouvellement le 3 février 2027')).toBeInTheDocument();
+  });
+
+  it('monthly with a pending cancellation: "Actif jusqu\'au {date}", no cancel link', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="monthly" cancelPending periodEnd={new Date('2027-02-03T12:00:00Z')} />);
+    expect(screen.getByText("Actif jusqu'au 3 février 2027")).toBeInTheDocument();
+    expect(screen.queryByText(/Renouvellement/)).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('monthly with a pending cancellation and no billing date: falls back to accessUntil', () => {
+    sub = paid('complet', '2027-01-15T12:00:00Z');
+    render(<AccessChip kind="monthly" cancelPending />);
+    expect(screen.getByText("Actif jusqu'au 15 janvier 2027")).toBeInTheDocument();
+  });
+
+  it('pass: no cancel link and no renewal wording', () => {
+    sub = paid('complet', '2027-03-15T12:00:00Z');
+    render(<AccessChip kind="pass" examDate="2027-03-01" />);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(/Renouvellement/)).toBeNull();
   });
 
   it('unknown kind: plain "until" date, no pass messaging', () => {

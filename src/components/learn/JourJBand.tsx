@@ -26,7 +26,10 @@ const CIRC = 2 * Math.PI * R;
  */
 export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBandProps) {
   const { t, language } = useLanguage();
-  const { kind: accessKind } = useAccessKind();
+  // Billing details (renewal date, pending cancellation) are only fetched for
+  // a monthly subscriber; free, pass and lifetime users make no extra call.
+  const { kind: accessKind, billing, billingLoading } = useAccessKind({ billing: true });
+  const periodEnd = billing?.current_period_end ? new Date(billing.current_period_end * 1000) : null;
   const [dateInput, setDateInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [displayed, setDisplayed] = useState(0);
@@ -181,7 +184,14 @@ export default function JourJBand({ examDate, readiness, onSaveDate }: JourJBand
           )}
           {/* How long the paid access lasts, and whether it covers the exam */}
           <div className="mt-2 empty:hidden">
-            <AccessChip kind={accessKind} examDate={examDate} />
+            <AccessChip
+              kind={accessKind}
+              examDate={examDate}
+              cancelPending={!!billing?.cancel_at_period_end}
+              periodEnd={periodEnd}
+              // Offer the cancel link only once the billing status is known.
+              showCancelLink={!billingLoading && !!billing}
+            />
           </div>
         </div>
       </div>

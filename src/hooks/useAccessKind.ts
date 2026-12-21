@@ -20,9 +20,9 @@ export function hasSubscription(st: BillingStatus): boolean {
 interface Options {
   /**
    * Also read the stripe-portal status for a monthly subscriber (cancel,
-   * manage billing, trial / renewal dates). Settings only; the dashboard
-   * leaves it off so it never calls stripe-portal when get_my_access says
-   * where the access comes from.
+   * manage billing, trial / renewal dates). Used by Settings and the
+   * dashboard; free, pass and lifetime users never trigger the call when
+   * get_my_access says where the access comes from.
    */
   billing?: boolean;
 }

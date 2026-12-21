@@ -109,6 +109,19 @@ describe('useAccessKind', () => {
     });
   });
 
+  it.each([
+    ['free', { level: 'free', accessUntil: null, isLifetime: false, accessSource: null, loading: false }],
+    ['pass', paid({ accessSource: 'pass' })],
+    ['lifetime', paid({ accessSource: 'lifetime', isLifetime: true, accessUntil: null })],
+  ])('billing: true for a %s user (dashboard): no stripe-portal call', async (_n, s) => {
+    sub = s;
+    status = st({ active: true });
+    const { result } = renderHook(() => useAccessKind({ billing: true }));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(result.current.billing).toBeNull();
+    expect(statusMock).not.toHaveBeenCalled();
+  });
+
   it('free → free, no edge call', async () => {
     sub = { level: 'free', accessUntil: null, isLifetime: false, accessSource: null, loading: false };
     const { result } = renderHook(() => useAccessKind({ billing: true }));

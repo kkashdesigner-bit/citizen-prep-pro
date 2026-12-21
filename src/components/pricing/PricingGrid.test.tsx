@@ -2,15 +2,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 // PricingGrid links to the CGV page, so it renders inside a router.
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter });
+
+// The monthly card line comes from the real French dictionary (first block).
+const MONTHLY_LINE = readFileSync(join(__dirname, '../../contexts/LanguageContext.tsx'), 'utf8')
+  .match(/'pricing\.monthly\.line':\s*"([^"]*)"/)![1];
 
 const FR: Record<string, string> = {
   'pricing.badge.popular': 'Le plus choisi',
   'pricing.badge.recommended': 'Recommandé pour votre examen du {date}',
   'pricing.monthly.title': 'Mensuel',
-  'pricing.monthly.line': "S'arrête après votre examen · 3 jours d'essai",
+  'pricing.monthly.line': MONTHLY_LINE,
   'pricing.pass3.title': 'Pass 3 mois',
   'pricing.pass3.line': 'Sans abonnement',
   'pricing.lifetime.title': 'À vie',
@@ -43,6 +49,12 @@ const cards = () => screen.getAllByTestId(/^plan-/);
 describe('PricingGrid', () => {
   beforeEach(() => { sub = FREE; trackMock.mockClear(); });
 
+  it('the Mensuel card renews until cancelled: no commitment, cancel anytime, 3-day trial', () => {
+    const { container } = render(<PricingGrid onSelect={() => {}} />);
+    expect(within(screen.getByTestId('plan-monthly')).getByText("Sans engagement · résiliable à tout moment · 3 jours d'essai")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/arrête|après votre examen/i);
+  });
+
   it('renders nothing while access is loading (no offers flash for a lifetime owner)', () => {
     sub = { ...FREE, loading: true };
     const { container } = render(<PricingGrid onSelect={() => {}} />);
@@ -56,7 +68,7 @@ describe('PricingGrid', () => {
     expect(priceText('pass_3m')).toBe('29,99 €');
     expect(priceText('lifetime')).toBe('69,99 €');
     expect(within(screen.getByTestId('plan-monthly')).getByText('Mensuel')).toBeInTheDocument();
-    expect(within(screen.getByTestId('plan-monthly')).getByText("S'arrête après votre examen · 3 jours d'essai")).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-monthly')).getByText("Sans engagement · résiliable à tout moment · 3 jours d'essai")).toBeInTheDocument();
     expect(within(screen.getByTestId('plan-pass_3m')).getByText('Pass 3 mois')).toBeInTheDocument();
     expect(within(screen.getByTestId('plan-pass_3m')).getByText('Sans abonnement')).toBeInTheDocument();
     expect(within(screen.getByTestId('plan-lifetime')).getByText('À vie')).toBeInTheDocument();

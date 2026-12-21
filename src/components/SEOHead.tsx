@@ -133,7 +133,7 @@ export default function SEOHead({
                 "price": schemaPrice(SOLD.monthly),
                 "priceCurrency": "EUR",
                 "name": "Mensuel",
-                "description": "Complet, avec la traduction — examens illimités, parcours complet 1→100, entraînement par catégorie ; s'arrête après votre examen",
+                "description": "Complet, avec la traduction — examens illimités, parcours complet 1→100, entraînement par catégorie ; sans engagement, résiliable à tout moment",
                 "availability": "https://schema.org/InStock"
             },
             {
@@ -208,7 +208,7 @@ export default function SEOHead({
                 "@type": "Offer",
                 "price": schemaPrice(SOLD.monthly),
                 "priceCurrency": "EUR",
-                "description": "Mensuel — accès Complet avec la traduction, s'arrête après votre examen",
+                "description": "Mensuel — accès Complet avec la traduction, sans engagement, résiliable à tout moment",
                 "availability": "https://schema.org/InStock"
             },
             {
