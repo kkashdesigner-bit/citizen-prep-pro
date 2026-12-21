@@ -2174,3 +2174,22 @@ Deno.test('escalated inquiry, then a new charge.dispute.created: a subscription 
   is((await handleStripeEvent(at(evt('e_x2', 'charge.dispute.created', clover.dispute('dp_x2', 'ch_du', 'pi_du'))), deps(w))).status, 200);
   eq(w.canceled, ['sub_old']);
 });
+
+// ── alert before cancel on blocked charges ─────────────────────────────────────────────────────
+Deno.test('blocked charge: the alert row is written before the cancel; a failing cancel → 500 with the row already there; a retry adds none', async () => {
+  const w = refWorld({
+    profiles: [profile('u1', { subscription_tier: 'premium', is_subscribed: true }), profile('r1')],
+    disputed: ['in_n3'],
+    charges: { ch_n3: { customerId: 'cus_u1', refunded: false, paymentIntentId: null, invoiceId: 'in_n3' } },
+  });
+  is((await handleStripeEvent(evt('e_n3d', 'charge.dispute.created', { object: 'dispute', id: 'dp_n3', charge: 'ch_n3', status: 'needs_response' }), deps(w))).status, 200);
+  const d = deps(w);
+  d.stripe.cancelSubscriptionNow = () => Promise.reject(new Error('stripe down'));
+  const paid = evt('e_n3p', 'invoice.paid', comInvoice('in_n3'));
+  is((await handleStripeEvent(paid, d)).status, 500);
+  eq(w.alerts.filter((a) => a.kind === 'charge_disputed_before_grant').map((a) => a.eventId), ['e_n3p']);
+  eq(w.grants.filter((g) => g.stripe_ref === 'in_n3').map((g) => g.revoked_at !== null), [true]);
+  is((await handleStripeEvent(paid, deps(w))).status, 200);
+  eq(w.alerts.filter((a) => a.kind === 'charge_disputed_before_grant').length, 1);
+  eq(w.canceled, ['sub_1']);
+});

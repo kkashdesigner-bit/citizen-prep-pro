@@ -834,7 +834,8 @@ async function checkCharge(charge: ChargeInfo, amountCents: number, ctx: Ctx): P
 
 /**
  * Writes the charge's grant; when the charge is already refunded or disputed, writes it
- * already revoked (same stripe_ref, so replays stay idempotent) and records an alert.
+ * already revoked (same stripe_ref, so replays stay idempotent) and writes the alert row
+ * at once (insertAlert; a failure there fails the event for retry).
  * Returns true when the grant was written live.
  */
 async function writeGrantForCharge(userId: string, g: NewGrant, charge: ChargeInfo, ctx: Ctx): Promise<boolean> {
@@ -843,9 +844,12 @@ async function writeGrantForCharge(userId: string, g: NewGrant, charge: ChargeIn
     return true;
   }
   await ctx.deps.db.insertGrant({ user_id: userId, ...g, revoked_at: new Date(ctx.now.getTime()) });
-  ctx.notes.push({ kind: `charge_${charge.blocked}_before_grant`, details: {
+  // Written now, not with the event's notes at the end: the caller then cancels the
+  // subscription and resets the profile, and if that fails (500, retried) the row is
+  // already there. billing_alerts is unique on (event_id, kind), so a retry adds none.
+  await ctx.deps.db.insertAlert(ctx.eventId, `charge_${charge.blocked}_before_grant`, {
     profile: userId, stripe_ref: g.stripe_ref, payment_intent: charge.paymentIntentId, invoice: charge.invoiceId,
-  } });
+  });
   return false;
 }
 

@@ -617,3 +617,32 @@ Deno.test('Stripe metadata limits: every key ≤ 40 characters and value ≤ 500
   }
   is(checked > 0, true);
 });
+
+// ---- credited lifetime: reuse the lifetime product ------------------------------
+Deno.test('credited lifetime with STRIPE_LIFETIME_V2_PRODUCT_ID: price_data.product = that id, no product_data', async () => {
+  const w = w0({
+    env: { ...ENV, STRIPE_LIFETIME_V2_PRODUCT_ID: 'prod_life' },
+    current: { level: 'complet', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ level: 'complet', source: 'monthly', amount_cents: 1199, created_at: iso(-10) })],
+  });
+  is((await run(w, { offer: 'lifetime' })).status, 200);
+  eq(w.sessions[0].line, { amountCents: 5800, name: 'GoCivique – Accès à vie Complet', productId: 'prod_life' });
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, cancelAt: null, metadata: w.sessions[0].metadata });
+  eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product: 'prod_life' }, quantity: 1 }]);
+});
+
+Deno.test('credited lifetime without STRIPE_LIFETIME_V2_PRODUCT_ID: product_data fallback, one log line', async () => {
+  const w = w0({
+    current: { level: 'complet', access_until: iso(20), source: 'subscription' },
+    grants: [grant({ level: 'complet', source: 'monthly', amount_cents: 1199, created_at: iso(-10) })],
+  });
+  const logs: string[] = [];
+  const d = { ...deps(w), log: (m: string) => { logs.push(m); } };
+  is((await createCheckout({ user, body: { offer: 'lifetime' }, returnUrl: RET }, d)).status, 200);
+  eq(w.sessions[0].line, { amountCents: 5800, name: 'GoCivique – Accès à vie Complet' });
+  is(w.envReads.includes('STRIPE_LIFETIME_V2_PRODUCT_ID'), true);
+  is(logs.length, 1);
+  is(logs[0].includes('STRIPE_LIFETIME_V2_PRODUCT_ID'), true);
+  const b = stripeSessionBody({ ...base, mode: 'payment', line: w.sessions[0].line, trialDays: 0, cancelAt: null, metadata: {} });
+  eq(b.line_items, [{ price_data: { currency: 'eur', unit_amount: 5800, tax_behavior: 'inclusive', product_data: { name: 'GoCivique – Accès à vie Complet' } }, quantity: 1 }]);
+});

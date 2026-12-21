@@ -44,7 +44,11 @@ export interface GrantRow {
   created_at: string;
 }
 
-export type SessionLine = { priceId: string } | { amountCents: number; name: string };
+/**
+ * A catalogue price, or an amount (credited lifetime). For an amount, productId reuses
+ * the existing Stripe product; without it a product is created from `name` (fallback).
+ */
+export type SessionLine = { priceId: string } | { amountCents: number; name: string; productId?: string };
 
 export interface SessionParams {
   mode: 'subscription' | 'payment';
@@ -79,6 +83,8 @@ export interface CheckoutDeps {
   /** Value of the env var, or null when unset/blank. */
   priceId(envVar: string): string | null;
   createSession(params: SessionParams): Promise<string>;
+  /** Optional one-line log (configuration warnings). */
+  log?(msg: string): void;
 }
 
 export interface CheckoutResult {
@@ -163,6 +169,10 @@ export function ledgerState(
 const PRODUCT_NAMES: Record<string, string> = {
   lifetime: 'GoCivique – Accès à vie Complet',
 };
+/** Env var holding the existing Stripe product id a price_data amount is attached to, per offer. */
+const PRODUCT_ENV: Record<string, string> = {
+  lifetime: 'STRIPE_LIFETIME_V2_PRODUCT_ID',
+};
 
 /**
  * Shown next to the required terms-of-service checkbox on every Checkout session:
@@ -179,7 +189,14 @@ export function stripeSessionBody(p: SessionParams): Record<string, unknown> {
   const line_items = 'priceId' in p.line
     ? [{ price: p.line.priceId, quantity: 1 }]
     // tax_behavior 'inclusive': the amount is the TTC price shown to the buyer (as on the catalogue prices).
-    : [{ price_data: { currency: 'eur', unit_amount: p.line.amountCents, tax_behavior: 'inclusive', product_data: { name: p.line.name } }, quantity: 1 }];
+    : [{
+      price_data: {
+        currency: 'eur', unit_amount: p.line.amountCents, tax_behavior: 'inclusive',
+        // The existing product when known; otherwise Stripe creates one from the name.
+        ...(p.line.productId ? { product: p.line.productId } : { product_data: { name: p.line.name } }),
+      },
+      quantity: 1,
+    }];
   const common = {
     customer: p.customerId,
     client_reference_id: p.userId,
@@ -259,7 +276,12 @@ export async function createCheckout(
   } else {
     const amountCents = decision.kind === 'payment' ? decision.amountCents : undefined;
     if (!Number.isInteger(amountCents) || (amountCents as number) < 100) throw new Error('checkout: invalid amount');
-    line = { amountCents: amountCents as number, name: PRODUCT_NAMES[decision.metadata.offer] ?? 'GoCivique' };
+    const offer = decision.metadata.offer;
+    line = { amountCents: amountCents as number, name: PRODUCT_NAMES[offer] ?? 'GoCivique' };
+    const productEnv = PRODUCT_ENV[offer];
+    const productId = productEnv ? deps.priceId(productEnv) : null; // read at request time
+    if (productId) line.productId = productId;
+    else (deps.log ?? console.error)(`checkout: ${productEnv ?? `no product env for ${offer}`} not set; price_data creates a new product`);
   }
 
   // 4. Writes: customer (if needed), then the session.
