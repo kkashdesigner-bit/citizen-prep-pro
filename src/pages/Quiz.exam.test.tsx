@@ -18,6 +18,8 @@ const H = vi.hoisted(() => ({
   upserts: [] as any[],
   pastAnswers: [] as any[],
   profileLoading: false,
+  // Number of next user_answers writes that fail as if the network were down
+  answerFailures: 0,
 }));
 
 const CATS = [
@@ -46,7 +48,14 @@ function resolve(table: string, calls: [string, any[]][]) {
     H.updates.push({ table, payload });
     return { error: null };
   }
-  if (has('upsert')) { H.upserts.push({ table, row: has('upsert')![1][0] }); return { error: null }; }
+  if (has('upsert')) {
+    if (table === 'user_answers' && H.answerFailures > 0) {
+      H.answerFailures--;
+      return { error: { message: 'TypeError: Failed to fetch', code: '' }, status: 0 };
+    }
+    H.upserts.push({ table, row: has('upsert')![1][0], options: has('upsert')![1][1] });
+    return { error: null };
+  }
   if (table === 'user_answers') return { data: H.pastAnswers, error: null };
   if (table === 'profiles') {
     const sel = String(has('select')?.[1][0] ?? '');
@@ -120,6 +129,8 @@ vi.mock('@/components/TranslateButton', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: (m: string) => { H.toasts.push(m); }, success: () => {} } }));
 
 import Quiz from '@/pages/Quiz';
+import PendingExamResultsSync from '@/components/PendingExamResultsSync';
+import { readPendingAnswers } from '@/lib/pendingAnswers';
 import { useQuiz } from '@/hooks/useQuiz';
 
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
@@ -149,7 +160,7 @@ beforeEach(() => {
   H.auth = { user: { id: 'u1' }, loading: false };
   H.log = []; H.updates = []; H.inserts = []; H.rpcs = [];
   H.historyReads = 0; H.historyResponder = null; H.updateError = null; H.toasts = [];
-  H.upserts = []; H.pastAnswers = []; H.profileLoading = false;
+  H.upserts = []; H.pastAnswers = []; H.profileLoading = false; H.answerFailures = 0;
   PROFILE.goal_type = 'csp';
   Object.assign(SUB, { tier: 'premium', isStandardOrAbove: true, isPremium: true });
   fetchRound = 0;
@@ -402,7 +413,9 @@ describe('Quiz exam: saving the result', () => {
   });
 });
 
-const answerRows = () => H.inserts.filter((i) => i.table === 'user_answers').flatMap((i) => (Array.isArray(i.row) ? i.row : [i.row]));
+const answerRows = () => [...H.inserts, ...H.upserts]
+  .filter((i) => i.table === 'user_answers')
+  .flatMap((i) => (Array.isArray(i.row) ? i.row : [i.row]));
 const eloUpdates = () => H.rpcs.filter((r) => r[0] === 'update_elo_rating');
 const reviewUpdates = () => H.upserts.filter((u) => u.table === 'question_reviews');
 const currentQuestionId = () => Number(firstQuestionText()!.slice(1));
@@ -434,6 +447,54 @@ describe('Quiz: recording answers', () => {
     expect(rows.find((r) => r.question_id === second).is_correct).toBe(true);
     expect(eloUpdates().map((r) => r[1].p_question_id).sort()).toEqual([first, second].sort());
     expect(reviewUpdates().map((u) => u.row.question_id).sort()).toEqual([first, second].sort());
+  });
+
+  it('exam: answers are written with their own ids, without updating rows already saved', async () => {
+    renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    await finishExam();
+    await flush(5000);
+    const writes = H.upserts.filter((u) => u.table === 'user_answers');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].options).toEqual({ onConflict: 'id', ignoreDuplicates: true });
+    expect(writes[0].row[0].id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(writes[0].row[0].user_id).toBe('u1');
+    expect(typeof writes[0].row[0].answered_at).toBe('string');
+    expect(H.inserts.filter((i) => i.table === 'user_answers')).toHaveLength(0);
+  });
+
+  it('exam: answers that cannot be saved stay on the device, and Elo and reviews wait for them', async () => {
+    H.answerFailures = 3;
+    localStorage.setItem('exam_auto_advance', 'off');
+    renderQuiz();
+    await flush(50);
+    const first = currentQuestionId();
+    await key('1'); await flush(1000);
+    await key('ArrowRight'); await flush(500);
+    const second = currentQuestionId();
+    await key('2'); await flush(1000);
+    await finishExam();
+    await flush(10_000);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(answerRows()).toHaveLength(0);
+    expect(eloUpdates()).toHaveLength(0);
+    expect(reviewUpdates()).toHaveLength(0);
+    const kept = readPendingAnswers('u1');
+    expect(kept.flatMap((b) => b.answers.map((a) => a.question_id)).sort()).toEqual([first, second].sort());
+    // Only the exam result toast, no second message for the answers
+    expect(H.toasts).toEqual([]);
+
+    // Next app load: saved once, then Elo and reviews once per question
+    render(<PendingExamResultsSync />);
+    await flush(5000);
+    render(<PendingExamResultsSync />);
+    await flush(5000);
+    expect(answerRows().map((r) => r.question_id).sort()).toEqual([first, second].sort());
+    expect(answerRows().map((r) => r.id).sort()).toEqual(kept.flatMap((b) => b.answers.map((a) => a.id)).sort());
+    expect(eloUpdates().map((r) => r[1].p_question_id).sort()).toEqual([first, second].sort());
+    expect(reviewUpdates().map((u) => u.row.question_id).sort()).toEqual([first, second].sort());
+    expect(readPendingAnswers('u1')).toEqual([]);
   });
 
   it('exam: submitting twice (time-out and button together) records the answers once', async () => {

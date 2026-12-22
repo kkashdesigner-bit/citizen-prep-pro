@@ -214,6 +214,8 @@ export default function Quiz() {
   // Per-question timer for SM-2 spaced repetition quality scoring
   const questionStartTime = useRef(Date.now());
   const questionTimes = useRef<Record<number, number>>({});
+  // When each question got its current answer (ISO), stored with the answer
+  const answerTimes = useRef<Record<number, string>>({});
 
   // Once the user has started (an answer or a flag), the question set stays fixed for
   // this quiz until its parameters change or the user restarts it (retryKey). A later
@@ -393,6 +395,7 @@ export default function Quiz() {
     const isFirstAnswer = answers[question.id] === undefined;
     const timeSpentMs = Date.now() - questionStartTime.current;
     questionTimes.current[question.id] = timeSpentMs;
+    answerTimes.current[question.id] = new Date().toISOString();
     setAnswers((prev) => ({ ...prev, [question.id]: answer }));
     if (!recordsAtFinish) {
       const ids = recordedIds();
@@ -526,8 +529,14 @@ export default function Quiz() {
       const ids = recordedIds();
       const toRecord = questions
         .filter((q) => answers[q.id] !== undefined && !ids.has(q.id))
-        .map((q) => ({ question: q, selectedAnswer: answers[q.id], timeSpentMs: questionTimes.current[q.id] }));
+        .map((q) => ({
+          question: q,
+          selectedAnswer: answers[q.id],
+          timeSpentMs: questionTimes.current[q.id],
+          answeredAt: answerTimes.current[q.id],
+        }));
       toRecord.forEach((r) => ids.add(r.question.id));
+      // Kept on this device until saved; Elo and reviews move once they are saved
       saveAnswers(toRecord).catch(console.error);
     }
 

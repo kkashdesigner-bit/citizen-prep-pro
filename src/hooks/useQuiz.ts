@@ -5,7 +5,8 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { resolveExamLevel } from '@/lib/examLevel';
 import { Question, ExamLevel, LANGUAGE_TO_DB, DB_CATEGORIES, getCorrectAnswerText } from '@/lib/types';
-import { calculateNextReview, getQualityFromResult, type SRSCard } from '@/lib/spaced-repetition';
+import { applyAnswerLearning } from '@/lib/answerLearning';
+import { saveAnswerBatch } from '@/lib/pendingAnswers';
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -651,56 +652,7 @@ export function useQuiz({
   const updateLearning = useCallback(
     async (question: Question, isCorrect: boolean, timeSpentMs?: number) => {
       if (!user) return;
-      try {
-        await supabase.rpc('update_elo_rating', {
-          p_question_id: question.id,
-          p_is_correct: isCorrect,
-        });
-      } catch (eloErr) {
-        console.error('Failed to update Elo ratings:', eloErr);
-      }
-
-      if (typeof timeSpentMs !== 'number') return;
-      try {
-        const quality = getQualityFromResult(isCorrect, timeSpentMs);
-
-        // Fetch existing review card or create a new one
-        const { data: existing } = await supabase
-          .from('question_reviews' as any)
-          .select('*')
-          .eq('user_id', user.id)
-          .eq('question_id', question.id)
-          .maybeSingle();
-
-        const card: SRSCard = existing ? {
-          questionId: String(question.id),
-          repetitions: existing.repetitions ?? 0,
-          easeFactor: existing.ease_factor ?? 2.5,
-          intervalDays: existing.interval_days ?? 0,
-          nextReviewDate: new Date(existing.next_review_date ?? Date.now()),
-        } : {
-          questionId: String(question.id),
-          repetitions: 0,
-          easeFactor: 2.5,
-          intervalDays: 0,
-          nextReviewDate: new Date(),
-        };
-
-        const updated = calculateNextReview(card, quality);
-
-        await supabase.from('question_reviews' as any).upsert({
-          user_id: user.id,
-          question_id: question.id,
-          repetitions: updated.repetitions,
-          ease_factor: updated.easeFactor,
-          interval_days: updated.intervalDays,
-          next_review_date: updated.nextReviewDate.toISOString(),
-          last_quality: quality,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id,question_id' });
-      } catch (e) {
-        console.error('SM-2 update failed:', e);
-      }
+      await applyAnswerLearning(user.id, question.id, isCorrect, timeSpentMs);
     },
     [user],
   );
@@ -724,26 +676,24 @@ export function useQuiz({
     [user, shouldSaveAnswers, updateLearning],
   );
 
-  /** Save several answers at once (one user_answers write), then update ratings and reviews for each */
+  /**
+   * Save the answers of a finished quiz (kept on this device until saved, never twice),
+   * then update ratings and reviews for the saved ones. Resolves to false when they
+   * are kept for a later save.
+   */
   const saveAnswers = useCallback(
-    async (items: { question: Question; selectedAnswer: string; timeSpentMs?: number }[]) => {
-      if (!user || !shouldSaveAnswers || items.length === 0) return;
-      const graded = items.map((it) => ({ ...it, isCorrect: it.selectedAnswer === getCorrectAnswerText(it.question) }));
-
-      const { error } = await supabase.from('user_answers' as any).insert(graded.map((g) => ({
-        user_id: user.id,
-        question_id: g.question.id,
-        selected_answer: g.selectedAnswer,
-        is_correct: g.isCorrect,
-        category: g.question.category,
+    async (items: { question: Question; selectedAnswer: string; timeSpentMs?: number; answeredAt?: string }[]) => {
+      if (!user || !shouldSaveAnswers || items.length === 0) return true;
+      return saveAnswerBatch(user.id, items.map((it) => ({
+        questionId: it.question.id,
+        selectedAnswer: it.selectedAnswer,
+        isCorrect: it.selectedAnswer === getCorrectAnswerText(it.question),
+        category: it.question.category,
+        timeSpentMs: it.timeSpentMs,
+        answeredAt: it.answeredAt,
       })));
-      if (error) console.error('Failed to save answers:', error);
-
-      for (const g of graded) {
-        await updateLearning(g.question, g.isCorrect, g.timeSpentMs);
-      }
     },
-    [user, shouldSaveAnswers, updateLearning],
+    [user, shouldSaveAnswers],
   );
 
   return {
