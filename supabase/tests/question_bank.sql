@@ -53,12 +53,10 @@ INSERT INTO public.user_answers (user_id, question_id, selected_answer, is_corre
 \ir ../migrations/20261222000001_question_retire.sql
 \ir ../migrations/20261222000002_question_type.sql
 \ir ../migrations/20261222000003_append_exam_result.sql
-\ir ../migrations/20261222000004_append_exam_result_class_pass.sql
 -- Applying twice must be harmless.
 \ir ../migrations/20261222000001_question_retire.sql
 \ir ../migrations/20261222000002_question_type.sql
 \ir ../migrations/20261222000003_append_exam_result.sql
-\ir ../migrations/20261222000004_append_exam_result_class_pass.sql
 
 UPDATE public.questions SET retired_at = now(), retired_reason = 'test' WHERE id = 11;
 

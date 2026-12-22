@@ -11,11 +11,10 @@
 --   p_time_spent,            -- whole seconds (optional)
 --   p_category_breakdown })  -- { "<category>": { correct, total } } (optional)
 -- Returns true when appended, false when that id was already recorded.
--- The date and the pass flag are set here, not by the client.
+-- The date and the pass flag are set here, not by the client: a result with a
+-- class id (Parcours class quiz) passes at 70%, every other result at 80%.
 -- Stored keys match the client's ExamResult: id, date, score, totalQuestions,
 -- passed, mode, category, classId, timeSpent, categoryBreakdown.
-
-DROP FUNCTION IF EXISTS public.append_exam_result(uuid, integer, integer, text, text, text);
 
 CREATE OR REPLACE FUNCTION public.append_exam_result(
   p_result_id          uuid,
@@ -76,7 +75,8 @@ BEGIN
     'date',              to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'score',             p_score,
     'totalQuestions',    p_total,
-    'passed',            p_score::numeric / p_total >= 0.8,
+    -- Parcours class quizzes pass at 70% (as the client's class progress does); everything else at 80%.
+    'passed',            p_score::numeric / p_total >= CASE WHEN nullif(btrim(p_class_id), '') IS NOT NULL THEN 0.7 ELSE 0.8 END,
     'mode',              left(coalesce(nullif(btrim(p_mode), ''), 'exam'), 32),
     'category',          left(nullif(btrim(p_category), ''), 120),
     'classId',           left(nullif(btrim(p_class_id), ''), 64),
