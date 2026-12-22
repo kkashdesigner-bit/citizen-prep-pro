@@ -41,7 +41,7 @@ vi.mock('@/integrations/supabase/client', () => {
 
 import {
   saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey, summarizeExamHistory,
-  isMockExamEntry, countMockExamsOn, sortOldestFirst, latestEntry,
+  isMockExamEntry, countMockExamsOn, sortOldestFirst, latestEntry, recentMockExams, mockExamReadiness,
 } from '@/lib/examHistory';
 
 const entry = (id: string, score = 30) => ({ id, date: '2026-12-01T10:00:00.000Z', score, totalQuestions: 40, passed: false });
@@ -269,5 +269,32 @@ describe('history order', () => {
   it('the progress chart lists the recent scores by date', () => {
     const s = summarizeExamHistory([e('2026-12-20T09:00:00Z', 36), e('2026-11-01T09:00:00Z', 20)] as any);
     expect(s.recentScores.map((x) => x.score)).toEqual([50, 90]);
+  });
+});
+
+describe('last mock exams', () => {
+  const e = (date: string, score: number, extra: Record<string, unknown> = {}) =>
+    ({ date, score, totalQuestions: 40, passed: score >= 32, ...extra });
+  const history = [
+    e('2026-12-01T09:00:00Z', 20), // older entry saved without a mode: a mock exam
+    e('2026-12-05T09:00:00Z', 24, { mode: 'exam' }),
+    e('2026-12-10T09:00:00Z', 40, { mode: 'exam', category: 'Rights and duties' }), // theme quiz in exam mode
+    e('2026-12-11T09:00:00Z', 40, { mode: 'exam', classId: 'c1' }), // Parcours class quiz in exam mode
+    e('2026-12-12T09:00:00Z', 40, { mode: 'training' }),
+    e('2026-12-13T09:00:00Z', 40, { mode: 'demo' }),
+    e('2026-12-08T09:00:00Z', 28, { mode: 'exam' }),
+  ];
+
+  it('lists only full mock exams, newest first', () => {
+    expect(recentMockExams(history).map((x) => x.score)).toEqual([28, 24, 20]);
+    expect(recentMockExams(history, 2).map((x) => x.score)).toEqual([28, 24]);
+    expect(recentMockExams(null)).toEqual([]);
+  });
+
+  it('readiness is the average of the last 3 mock exams only', () => {
+    // (28 + 24 + 20) / 120 = 60 %
+    expect(mockExamReadiness(history)).toBe(60);
+    expect(mockExamReadiness([e('2026-12-10T09:00:00Z', 40, { mode: 'exam', category: 'Rights and duties' })])).toBeNull();
+    expect(mockExamReadiness([])).toBeNull();
   });
 });

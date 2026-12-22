@@ -268,3 +268,22 @@ export function latestEntry<T>(history: readonly T[] | null | undefined, filter?
   const sorted = sortOldestFirst(history).filter((e) => !!e && (!filter || filter(e)));
   return sorted.length > 0 ? sorted[sorted.length - 1] : null;
 }
+
+/** The full mock exams in the history (see isMockExamEntry), newest first, at most `limit`. */
+export function recentMockExams<T extends Partial<HistoryLike>>(history: readonly T[] | null | undefined, limit?: number): T[] {
+  const mocks = sortOldestFirst(history).filter((e) => isMockExamEntry(e)).reverse();
+  return limit === undefined ? mocks : mocks.slice(0, limit);
+}
+
+/**
+ * Readiness in percent: the average score of the last `count` mock exams, or null
+ * when there is none.
+ */
+export function mockExamReadiness(
+  history: readonly (Partial<HistoryLike> & Pick<ExamHistoryEntry, 'score' | 'totalQuestions'>)[] | null | undefined,
+  count = 3,
+): number | null {
+  const last = recentMockExams(history, count);
+  if (last.length === 0) return null;
+  return Math.round((last.reduce((sum, e) => sum + e.score / (e.totalQuestions || 40), 0) / last.length) * 100);
+}

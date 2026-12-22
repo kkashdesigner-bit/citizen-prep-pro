@@ -16,6 +16,7 @@ import LearnSidebar from '@/components/learn/LearnSidebar';
 import AppHeader from '@/components/AppHeader';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
+import { isMockExamEntry } from '@/lib/examHistory';
 
 const EXAM_LEVELS = [
   {
@@ -117,10 +118,11 @@ export default function ExamsPage() {
   const levelInfo = LEVEL_DESCRIPTIONS[examLevel] || LEVEL_DESCRIPTIONS['CSP'];
 
   // Exam stats
-  const totalExams = examHistory.filter(e => !e.mode || e.mode === 'exam').length;
-  const passedExams = examHistory.filter(e => (!e.mode || e.mode === 'exam') && e.passed).length;
+  const mockExams = examHistory.filter(isMockExamEntry);
+  const totalExams = mockExams.length;
+  const passedExams = mockExams.filter(e => e.passed).length;
   const bestScore = totalExams > 0
-    ? Math.max(...examHistory.filter(e => !e.mode || e.mode === 'exam').map(e => Math.round((e.score / e.totalQuestions) * 100)))
+    ? Math.max(...mockExams.map(e => Math.round((e.score / e.totalQuestions) * 100)))
     : 0;
 
   // Weakest category

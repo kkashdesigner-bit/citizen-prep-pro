@@ -21,7 +21,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Target, X, Check, Sparkles, ChevronRight } from 'lucide-react';
 import type { GoalType } from '@/hooks/useUserProfile';
-import { sortOldestFirst } from '@/lib/examHistory';
+import { mockExamReadiness, recentMockExams } from '@/lib/examHistory';
 
 export default function LearningDashboard() {
   const { tier, isPremium, isStandardOrAbove, isLifetime, loading: tierLoading } = useSubscription();
@@ -39,21 +39,14 @@ export default function LearningDashboard() {
   const [promoDismissed, setPromoDismissed] = useState(() => sessionStorage.getItem('level_promo_dismissed') === 'true');
   const currentGoal = userProfile?.goal_type;
   const isCspOrCr = currentGoal === 'csp' || currentGoal === 'carte_resident';
-  const mockExams = sortOldestFirst(stats.examHistory)
-    .filter(e => e.mode === 'exam')
-    .reverse();
+  const mockExams = recentMockExams(stats.examHistory);
   const hasThreeExamPassingStreak = mockExams.length >= 3 && mockExams.slice(0, 3).every(e =>
     e.passed || (e.score / (e.totalQuestions || 40)) >= 0.8
   );
   const showPromoCard = isCspOrCr && hasThreeExamPassingStreak && !promoDismissed;
 
   // Readiness for the Jour J band: average of the last 3 mock-exam scores vs. the 80% pass bar
-  const readinessPercent = mockExams.length > 0
-    ? Math.round(
-        (mockExams.slice(0, 3).reduce((sum, e) => sum + e.score / (e.totalQuestions || 40), 0) /
-          Math.min(3, mockExams.length)) * 100
-      )
-    : null;
+  const readinessPercent = mockExamReadiness(stats.examHistory);
 
   const handleUpgradeGoal = async () => {
     if (!currentGoal) return;
