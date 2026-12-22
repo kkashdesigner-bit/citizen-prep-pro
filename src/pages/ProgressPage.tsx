@@ -9,21 +9,13 @@ import SubscriptionGate from '@/components/SubscriptionGate';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
 import { CATEGORY_LABELS, Category } from '@/lib/types';
+import { ExamHistoryEntry, summarizeExamHistory } from '@/lib/examHistory';
 import {
   BarChart3, TrendingUp, TrendingDown, Target, Clock, CheckCircle, ArrowRight, Lock,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
 } from 'recharts';
-
-interface ExamHistoryEntry {
-  date: string;
-  score: number;
-  totalQuestions: number;
-  passed: boolean;
-  timeSpent?: number;
-  categoryBreakdown?: Record<string, { correct: number; total: number }>;
-}
 
 interface LessonProgressEntry {
   lesson_id: string;
@@ -53,7 +45,8 @@ export default function ProgressPage() {
         supabase.from('lesson_progress').select('lesson_id, status, score_last').eq('user_id', user.id),
         supabase.from('lessons').select('id', { count: 'exact', head: true }),
       ]);
-      setExamHistory((profileRes.data?.exam_history as unknown as ExamHistoryEntry[]) || []);
+      const history = profileRes.data?.exam_history;
+      setExamHistory(Array.isArray(history) ? (history as unknown as ExamHistoryEntry[]) : []);
       setLessonProgress((progressRes.data as LessonProgressEntry[]) || []);
       setTotalLessons(lessonsRes.count || 0);
       setLoading(false);
@@ -72,27 +65,12 @@ export default function ProgressPage() {
     );
   }
 
-  const totalExams = examHistory.length;
-  const overallAccuracy = totalExams > 0
-    ? Math.round(examHistory.reduce((s, e) => s + (e.score / e.totalQuestions), 0) / totalExams * 100)
-    : 0;
-  const passRate = totalExams > 0
-    ? Math.round(examHistory.filter(e => e.passed).length / totalExams * 100)
-    : 0;
-  const totalStudyTime = examHistory.reduce((s, e) => s + (e.timeSpent || 0), 0);
-  const studyMinutes = Math.round(totalStudyTime / 60);
+  // Older entries may lack timeSpent / categoryBreakdown: the summary handles them
+  const {
+    totalExams, overallAccuracy, bestAccuracy, passRate, passedCount, studySeconds, categoryStats, recentScores,
+  } = summarizeExamHistory(examHistory);
+  const studyMinutes = Math.round(studySeconds / 60);
   const completedLessons = lessonProgress.filter(p => p.status === 'completed').length;
-
-  // Category breakdown
-  const categoryStats: Record<string, { correct: number; total: number }> = {};
-  examHistory.forEach((exam) => {
-    if (!exam.categoryBreakdown) return;
-    Object.entries(exam.categoryBreakdown).forEach(([cat, data]) => {
-      if (!categoryStats[cat]) categoryStats[cat] = { correct: 0, total: 0 };
-      categoryStats[cat].correct += data.correct;
-      categoryStats[cat].total += data.total;
-    });
-  });
 
   const sortedCategories = Object.entries(categoryStats)
     .map(([cat, data]) => ({ category: cat, accuracy: data.total > 0 ? data.correct / data.total : 0, ...data }))
@@ -109,9 +87,9 @@ export default function ProgressPage() {
   }));
 
   // Exam history chart (last 10)
-  const examChartData = examHistory.slice(-10).map((e, i) => ({
+  const examChartData = recentScores.map((e, i) => ({
     name: `#${i + 1}`,
-    score: Math.round((e.score / e.totalQuestions) * 100),
+    score: e.score,
     passed: e.passed,
   }));
 
@@ -128,11 +106,11 @@ export default function ProgressPage() {
               subtext={overallAccuracy >= 80 ? 'Prêt pour l\'examen !' : 'Objectif: 80%'}
               accent={overallAccuracy >= 80}
             />
-            <StatBox icon={BarChart3} label="Précision Max" value={`${Math.max(0, ...examHistory.map(e => e.score / e.totalQuestions * 100).filter(n => !isNaN(n))) || overallAccuracy}%`}
+            <StatBox icon={BarChart3} label="Précision Max" value={`${bestAccuracy}%`}
               subtext="Meilleure note"
             />
             <StatBox icon={CheckCircle} label="Taux de réussite" value={`${passRate}%`}
-              subtext={`${examHistory.filter(e => e.passed).length}/${totalExams}`}
+              subtext={`${passedCount}/${totalExams}`}
             />
             <StatBox icon={Clock} label="Temps d'étude" value={`${studyMinutes}m`}
               subtext="Temps total"

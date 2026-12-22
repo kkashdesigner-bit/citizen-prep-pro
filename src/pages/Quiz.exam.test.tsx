@@ -464,3 +464,24 @@ describe('Quiz: recording answers', () => {
     expect(eloUpdates()).toHaveLength(2);
   });
 });
+
+describe('Quiz exam: stored history entry', () => {
+  it('stores the time spent and the per-theme results with the exam', async () => {
+    renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    await key('2'); await flush(1000);
+    await flush(3 * MIN);
+    await finishExam();
+    await flush(5000);
+    const [written] = historyPayloads();
+    const entry = written[written.length - 1];
+    const shown = storedResult();
+    expect(entry.timeSpent).toBe(shown.timeSpent);
+    expect(entry.timeSpent).toBeGreaterThanOrEqual(3 * 60);
+    expect(entry.categoryBreakdown).toEqual(shown.categoryBreakdown);
+    const totals = Object.values(entry.categoryBreakdown as Record<string, { correct: number; total: number }>);
+    expect(totals.reduce((n, c) => n + c.total, 0)).toBe(40);
+    expect(totals.reduce((n, c) => n + c.correct, 0)).toBe(1);
+  });
+});

@@ -127,3 +127,82 @@ export function flushPendingExamResults(userId: string): Promise<boolean> {
   if (readPendingResults(userId).length === 0) return Promise.resolve(true);
   return enqueue(userId);
 }
+
+export interface ExamHistorySummary {
+  /** Number of stored exams. */
+  totalExams: number;
+  /** Average score in percent over the exams that have questions. */
+  overallAccuracy: number;
+  /** Best score in percent. */
+  bestAccuracy: number;
+  /** Share of passed exams in percent. */
+  passRate: number;
+  passedCount: number;
+  /** Total time spent, in seconds, over the exams that recorded it. */
+  studySeconds: number;
+  /** Correct / total answers per theme. */
+  categoryStats: Record<string, { correct: number; total: number }>;
+  /** Score in percent of the last 10 exams that have questions, oldest first. */
+  recentScores: { score: number; passed: boolean }[];
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * Totals for the progress page. Older entries were saved without timeSpent and
+ * categoryBreakdown: they count for scores only, and an older theme training
+ * (with `category`) counts its whole score for that theme.
+ */
+export function summarizeExamHistory(history: ExamHistoryEntry[] | null | undefined): ExamHistorySummary {
+  const entries = (Array.isArray(history) ? history : []).filter(
+    (e): e is ExamHistoryEntry => !!e && typeof e === 'object',
+  );
+
+  const scored = entries
+    .map((e) => {
+      const score = num(e.score);
+      const total = num(e.totalQuestions);
+      return score !== null && total !== null && total > 0
+        ? { pct: Math.min(100, Math.max(0, (score / total) * 100)), passed: e.passed === true }
+        : null;
+    })
+    .filter((s): s is { pct: number; passed: boolean } => s !== null);
+
+  const passedCount = entries.filter((e) => e.passed === true).length;
+  const studySeconds = entries.reduce((sum, e) => {
+    const t = num(e.timeSpent);
+    return t !== null && t > 0 ? sum + t : sum;
+  }, 0);
+
+  const categoryStats: Record<string, { correct: number; total: number }> = {};
+  const add = (cat: string, correct: number, total: number) => {
+    if (!categoryStats[cat]) categoryStats[cat] = { correct: 0, total: 0 };
+    categoryStats[cat].correct += correct;
+    categoryStats[cat].total += total;
+  };
+  for (const e of entries) {
+    const breakdown = e.categoryBreakdown;
+    if (breakdown && typeof breakdown === 'object') {
+      for (const [cat, data] of Object.entries(breakdown)) {
+        const correct = num(data?.correct);
+        const total = num(data?.total);
+        if (correct !== null && total !== null && total > 0) add(cat, Math.min(correct, total), total);
+      }
+    } else if (typeof e.category === 'string' && e.category) {
+      const correct = num(e.score);
+      const total = num(e.totalQuestions);
+      if (correct !== null && total !== null && total > 0) add(e.category, Math.min(correct, total), total);
+    }
+  }
+
+  return {
+    totalExams: entries.length,
+    overallAccuracy: scored.length ? Math.round(scored.reduce((s, x) => s + x.pct, 0) / scored.length) : 0,
+    bestAccuracy: scored.length ? Math.round(Math.max(...scored.map((x) => x.pct))) : 0,
+    passRate: entries.length ? Math.round((passedCount / entries.length) * 100) : 0,
+    passedCount,
+    studySeconds,
+    categoryStats,
+    recentScores: scored.slice(-10).map((x) => ({ score: Math.round(x.pct), passed: x.passed })),
+  };
+}

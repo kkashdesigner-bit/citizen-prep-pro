@@ -532,6 +532,8 @@ export default function Quiz() {
         category: categoryParam || undefined,
         mode: rawMode,
         classId: classIdParam || undefined,
+        timeSpent,
+        categoryBreakdown,
       }).then((saved) => {
         if (!saved) toast.error(t('quiz.resultSaveFailed'));
       });

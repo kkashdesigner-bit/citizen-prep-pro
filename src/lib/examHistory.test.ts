@@ -39,7 +39,9 @@ vi.mock('@/integrations/supabase/client', () => {
   return { supabase: { from: () => mk() } };
 });
 
-import { saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey } from '@/lib/examHistory';
+import {
+  saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey, summarizeExamHistory,
+} from '@/lib/examHistory';
 
 const entry = (id: string, score = 30) => ({ id, date: '2026-12-01T10:00:00.000Z', score, totalQuestions: 40, passed: false });
 const old = [
@@ -147,5 +149,57 @@ describe('saving an exam result to the history', () => {
     expect(readPendingResults('u1')).toEqual([]);
     expect(await run(saveExamResult('u1', entry('e1')))).toBe(true);
     expect(H.writes).toEqual([[...old, entry('e1')]]);
+  });
+});
+
+describe('summarizing the exam history', () => {
+  const R = 'Rights and duties';
+  const P = 'Principles and values of the Republic';
+
+  it('uses the time and the per-theme results of each exam', () => {
+    const s = summarizeExamHistory([
+      { id: 'a', date: '2026-12-01', score: 32, totalQuestions: 40, passed: true, timeSpent: 1200,
+        categoryBreakdown: { [R]: { correct: 7, total: 8 }, [P]: { correct: 5, total: 8 } } },
+      { id: 'b', date: '2026-12-02', score: 20, totalQuestions: 40, passed: false, timeSpent: 600,
+        categoryBreakdown: { [R]: { correct: 3, total: 8 } } },
+    ]);
+    expect(s.totalExams).toBe(2);
+    expect(s.overallAccuracy).toBe(65);
+    expect(s.bestAccuracy).toBe(80);
+    expect(s.passRate).toBe(50);
+    expect(s.passedCount).toBe(1);
+    expect(s.studySeconds).toBe(1800);
+    expect(s.categoryStats).toEqual({ [R]: { correct: 10, total: 16 }, [P]: { correct: 5, total: 8 } });
+    expect(s.recentScores).toEqual([{ score: 80, passed: true }, { score: 50, passed: false }]);
+  });
+
+  it('copes with older entries saved without time or per-theme results', () => {
+    const s = summarizeExamHistory([
+      // Older full exam: no timeSpent, no categoryBreakdown
+      { date: '2026-01-01', score: 30, totalQuestions: 40, passed: false },
+      // Older theme training: the whole score belongs to its theme
+      { date: '2026-01-02', score: 8, totalQuestions: 10, passed: true, category: R, mode: 'training' },
+      // Damaged entries
+      { date: '2026-01-03', score: 0, totalQuestions: 0, passed: false },
+      { date: '2026-01-04', score: 5, totalQuestions: 10, passed: false, timeSpent: Number.NaN,
+        categoryBreakdown: { [P]: { correct: undefined, total: 'x' } } as any },
+      null as any,
+    ]);
+    const values = JSON.stringify(s);
+    expect(values).not.toMatch(/NaN|null|Infinity/);
+    expect(s.totalExams).toBe(4);
+    expect(s.studySeconds).toBe(0);
+    expect(s.overallAccuracy).toBe(68); // (75 + 80 + 50) / 3, entries without questions left out
+    expect(s.bestAccuracy).toBe(80);
+    expect(s.categoryStats).toEqual({ [R]: { correct: 8, total: 10 } });
+    expect(s.recentScores).toHaveLength(3);
+  });
+
+  it('returns zeros for an empty or missing history', () => {
+    for (const h of [[], null, undefined, 'x']) {
+      const s = summarizeExamHistory(h as any);
+      expect(s).toMatchObject({ totalExams: 0, overallAccuracy: 0, bestAccuracy: 0, passRate: 0, studySeconds: 0 });
+      expect(s.categoryStats).toEqual({});
+    }
   });
 });
