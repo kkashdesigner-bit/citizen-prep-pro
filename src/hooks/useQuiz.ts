@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { useUserProfile, GOAL_TO_LEVEL } from '@/hooks/useUserProfile';
+import { useUserProfile } from '@/hooks/useUserProfile';
+import { resolveExamLevel } from '@/lib/examLevel';
 import { Question, ExamLevel, LANGUAGE_TO_DB, DB_CATEGORIES, getCorrectAnswerText } from '@/lib/types';
 import { calculateNextReview, getQualityFromResult, type SRSCard } from '@/lib/spaced-repetition';
 
@@ -150,13 +151,12 @@ export function useQuiz({
   const { user, loading: authLoading } = useAuth();
   const userId = user?.id ?? null;
   const { language } = useLanguage();
-  const { profile: userProfile } = useUserProfile();
+  const { profile: userProfile, loading: profileLoading } = useUserProfile();
 
-  // Resolve level: explicit param > persona goal > default CSP
-  const resolvedLevel: ExamLevel = level
-    || (userProfile?.goal_type
-      ? (GOAL_TO_LEVEL[userProfile.goal_type as keyof typeof GOAL_TO_LEVEL] as ExamLevel)
-      : 'CSP');
+  // Level: the one passed in (from the link), then the profile goal, then CSP.
+  const resolvedLevel: ExamLevel = resolveExamLevel(level, userProfile?.goal_type);
+  // Without an explicit level, a signed-in user's questions depend on their profile goal.
+  const waitingForProfile = !level && !!userId && profileLoading;
   const [questions, setQuestionsState] = useState<Question[]>([]);
   const [loading, setLoadingState] = useState(true);
   const [error, setErrorState] = useState<string | null>(null);
@@ -167,6 +167,7 @@ export function useQuiz({
     // Wait for auth to settle: otherwise a guest fetch and a signed-in fetch both run
     // and whichever resolves last decides the question set.
     if (authLoading) return;
+    if (waitingForProfile) return;
 
     // A newer run of this effect supersedes this one; its results must not be applied.
     let cancelled = false;
@@ -644,7 +645,7 @@ export function useQuiz({
   // Depends on the user id, not the user object: auth events re-create the object
   // for the same account (tab refocus, token refresh) and must not trigger a refetch.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, subcategory, userId, authLoading, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
+  }, [category, subcategory, userId, authLoading, waitingForProfile, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
 
   /** Update the Elo ratings and the SM-2 review schedule after one answer */
   const updateLearning = useCallback(

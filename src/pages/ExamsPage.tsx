@@ -7,7 +7,8 @@ import {
   Zap, Crown, Lock, Star,
 } from 'lucide-react';
 import { useSubscription } from '@/hooks/useSubscription';
-import { useUserProfile, GoalType, GOAL_TO_LEVEL, GOAL_LABELS } from '@/hooks/useUserProfile';
+import { useUserProfile, GoalType, GOAL_LABELS } from '@/hooks/useUserProfile';
+import { levelForGoal } from '@/lib/examLevel';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import SubscriptionGate from '@/components/SubscriptionGate';
 import TierInfoPopup from '@/components/TierInfoPopup';
@@ -111,7 +112,7 @@ export default function ExamsPage() {
 
   // Resolve exam level from user profile
   const goalType = profile?.goal_type as GoalType | null;
-  const examLevel = goalType ? GOAL_TO_LEVEL[goalType] : 'CSP';
+  const examLevel = levelForGoal(goalType);
   const goalLabel = goalType ? GOAL_LABELS[goalType] : 'Carte de Séjour Pluriannuelle (CSP)';
   const levelInfo = LEVEL_DESCRIPTIONS[examLevel] || LEVEL_DESCRIPTIONS['CSP'];
 

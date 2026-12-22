@@ -17,6 +17,7 @@ const H = vi.hoisted(() => ({
   toasts: [] as string[],
   upserts: [] as any[],
   pastAnswers: [] as any[],
+  profileLoading: false,
 }));
 
 const CATS = [
@@ -97,10 +98,13 @@ vi.mock('@/hooks/useAuth', () => ({
     return H.auth;
   },
 }));
-const PROFILE = { onboarding_completed: true, goal_type: 'csp' };
+const PROFILE = { onboarding_completed: true, goal_type: 'csp' as string | null };
 vi.mock('@/hooks/useUserProfile', () => ({
   GOAL_TO_LEVEL: { naturalisation: 'Naturalisation', carte_resident: 'CR', csp: 'CSP' },
-  useUserProfile: () => ({ profile: H.auth.user ? PROFILE : null, loading: false }),
+  useUserProfile: () => ({
+    profile: H.auth.user && !H.profileLoading ? PROFILE : null,
+    loading: H.auth.user ? H.profileLoading : false,
+  }),
 }));
 const SUB = { tier: 'premium', isStandardOrAbove: true, isPremium: true, loading: false, isQuestionsLimitReached: false };
 vi.mock('@/hooks/useSubscription', () => ({ useSubscription: () => SUB }));
@@ -145,7 +149,9 @@ beforeEach(() => {
   H.auth = { user: { id: 'u1' }, loading: false };
   H.log = []; H.updates = []; H.inserts = []; H.rpcs = [];
   H.historyReads = 0; H.historyResponder = null; H.updateError = null; H.toasts = [];
-  H.upserts = []; H.pastAnswers = [];
+  H.upserts = []; H.pastAnswers = []; H.profileLoading = false;
+  PROFILE.goal_type = 'csp';
+  Object.assign(SUB, { tier: 'premium', isStandardOrAbove: true, isPremium: true });
   fetchRound = 0;
   resultsMounts = 0;
   localStorage.clear(); sessionStorage.clear();
@@ -484,4 +490,74 @@ describe('Quiz exam: stored history entry', () => {
     expect(totals.reduce((n, c) => n + c.total, 0)).toBe(40);
     expect(totals.reduce((n, c) => n + c.correct, 0)).toBe(1);
   });
+});
+
+describe('Quiz exam: level', () => {
+  const levelQueries = () => H.log
+    .filter((l) => l.table === 'questions' && l.m === 'in' && l.args[0] === 'exam_category')
+    .map((l) => [...l.args[1]].sort().join(','));
+  const shownTotal = () => {
+    const el = Array.from(document.querySelectorAll('div')).find((d) => /^Question \d+ sur \d+$/.test(d.textContent || ''));
+    return Number(el!.textContent!.match(/sur (\d+)/)![1]);
+  };
+
+  it('uses the Naturalisation pool for a Naturalisation candidate', async () => {
+    PROFILE.goal_type = 'naturalisation';
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    const levels = levelQueries();
+    expect(levels.length).toBeGreaterThan(0);
+    expect(new Set(levels)).toEqual(new Set(['CR,CSP,Naturalisation']));
+  });
+
+  it('uses the carte de résident pool for a carte de résident candidate', async () => {
+    PROFILE.goal_type = 'carte_resident';
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(new Set(levelQueries())).toEqual(new Set(['CR,CSP']));
+  });
+
+  it('waits for the profile before loading questions', async () => {
+    PROFILE.goal_type = 'naturalisation';
+    H.profileLoading = true;
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(questionQueries()).toBe(0);
+    H.profileLoading = false;
+    await act(async () => { H.listeners.forEach((f) => f()); });
+    await flush(50);
+    expect(new Set(levelQueries())).toEqual(new Set(['CR,CSP,Naturalisation']));
+  });
+
+  it('a level given in the link wins over the profile goal', async () => {
+    PROFILE.goal_type = 'naturalisation';
+    renderQuiz('/quiz?mode=exam&level=CSP&limit=40');
+    await flush(50);
+    expect(new Set(levelQueries())).toEqual(new Set(['CSP']));
+  });
+
+  it('ignores an unknown level in the link and uses the profile goal', async () => {
+    PROFILE.goal_type = 'carte_resident';
+    renderQuiz('/quiz?mode=exam&level=XYZ&limit=40');
+    await flush(50);
+    expect(new Set(levelQueries())).toEqual(new Set(['CR,CSP']));
+  });
+
+  it('uses the CSP pool when the profile has no goal', async () => {
+    PROFILE.goal_type = null;
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(new Set(levelQueries())).toEqual(new Set(['CSP']));
+  });
+
+  for (const goal of ['naturalisation', 'carte_resident']) {
+    it(`a free ${goal} candidate gets a full 40-question exam`, async () => {
+      PROFILE.goal_type = goal;
+      Object.assign(SUB, { tier: 'free', isStandardOrAbove: false, isPremium: false });
+      renderQuiz('/quiz?mode=exam');
+      await flush(50);
+      expect(levelQueries().length).toBeGreaterThan(0);
+      expect(shownTotal()).toBe(40);
+    });
+  }
 });

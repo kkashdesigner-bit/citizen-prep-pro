@@ -9,7 +9,8 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
-import { ExamLevel, Question, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
+import { Question, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
+import { parseExamLevel } from '@/lib/examLevel';
 import { useParcours } from '@/hooks/useParcours';
 import {
   EXAM_DURATION_S,
@@ -49,7 +50,8 @@ export default function Quiz() {
   const rawMode = (searchParams.get('mode') as QuizMode) || 'exam';
   const categoryParam = searchParams.get('category');
   const subcategoryParam = searchParams.get('subcategory');
-  const levelParam = (searchParams.get('level') as ExamLevel) || 'CSP';
+  // Without a level in the link, useQuiz picks the level from the user's profile goal.
+  const levelParam = parseExamLevel(searchParams.get('level'));
   const isMiniQuiz = searchParams.get('mini') === '1';
   const limitParam = searchParams.get('limit');
   const questionLimit = limitParam && Number.isFinite(Number(limitParam)) && Number(limitParam) > 0
