@@ -147,7 +147,8 @@ export function useQuiz({
   hardMode = false,
   adaptive = false,
 }: UseQuizOptions = {}) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
   const { language } = useLanguage();
   const { profile: userProfile } = useUserProfile();
 
@@ -156,13 +157,23 @@ export function useQuiz({
     || (userProfile?.goal_type
       ? (GOAL_TO_LEVEL[userProfile.goal_type as keyof typeof GOAL_TO_LEVEL] as ExamLevel)
       : 'CSP');
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [questions, setQuestionsState] = useState<Question[]>([]);
+  const [loading, setLoadingState] = useState(true);
+  const [error, setErrorState] = useState<string | null>(null);
   // Whether this mode saves answers to the database
   const shouldSaveAnswers = mode !== 'demo';
 
   useEffect(() => {
+    // Wait for auth to settle: otherwise a guest fetch and a signed-in fetch both run
+    // and whichever resolves last decides the question set.
+    if (authLoading) return;
+
+    // A newer run of this effect supersedes this one; its results must not be applied.
+    let cancelled = false;
+    const setQuestions = (q: Question[]) => { if (!cancelled) setQuestionsState(q); };
+    const setLoading = (v: boolean) => { if (!cancelled) setLoadingState(v); };
+    const setError = (e: string | null) => { if (!cancelled) setErrorState(e); };
+
     const fetchQuestions = async () => {
       setLoading(true);
       setError(null);
@@ -629,8 +640,11 @@ export function useQuiz({
     };
 
     fetchQuestions();
+    return () => { cancelled = true; };
+  // Depends on the user id, not the user object: auth events re-create the object
+  // for the same account (tab refocus, token refresh) and must not trigger a refetch.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, subcategory, user, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
+  }, [category, subcategory, userId, authLoading, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
 
   /** Save a single answer to user_answers table and update SM-2 review schedule (skipped in demo mode) */
   const saveAnswer = useCallback(

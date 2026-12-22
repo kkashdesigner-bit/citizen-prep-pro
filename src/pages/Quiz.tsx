@@ -9,7 +9,7 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
-import { ExamLevel, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
+import { ExamLevel, Question, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
 
 import QuizQuestion from '@/components/QuizQuestion';
@@ -105,7 +105,8 @@ export default function Quiz() {
       }
     };
     fetchExams();
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   // --- Tier-based access gate ---
   const [showGate, setShowGate] = useState(false);
@@ -147,7 +148,7 @@ export default function Quiz() {
     }
   }, []);
 
-  const { questions, loading, saveAnswer } = useQuiz({
+  const { questions: fetchedQuestions, loading: fetchLoading, saveAnswer } = useQuiz({
     category: categoryParam || undefined,
     subcategory: subcategoryParam || undefined,
     level: levelParam,
@@ -178,7 +179,26 @@ export default function Quiz() {
   const questionStartTime = useRef(Date.now());
   const questionTimes = useRef<Record<number, number>>({});
 
-  // Safety net: reset quiz state if the question set is replaced mid-session (e.g. mode flicker)
+  // Once the user has started (an answer or a flag), the question set stays fixed for
+  // this quiz until its parameters change or the user restarts it (retryKey). A later
+  // refetch from useQuiz must not swap the questions under an attempt in progress.
+  const quizIdentity = `${searchParams.toString()}|${retryKey}`;
+  const startedSetRef = useRef<{ identity: string; questions: Question[] } | null>(null);
+  const hasProgress = Object.keys(answers).length > 0 || flagged.size > 0;
+  const keepStartedSet = hasProgress
+    && startedSetRef.current !== null
+    && startedSetRef.current.identity === quizIdentity
+    && startedSetRef.current.questions.length > 0;
+  const questions = keepStartedSet ? startedSetRef.current!.questions : fetchedQuestions;
+  const loading = keepStartedSet ? false : fetchLoading;
+  useEffect(() => {
+    if (!loading && questions.length > 0) {
+      startedSetRef.current = { identity: quizIdentity, questions };
+    }
+  }, [loading, questions, quizIdentity]);
+
+  // Safety net: reset quiz state if the question set is replaced before the user started
+  // (e.g. mode flicker), or when the quiz parameters change.
   const prevQuestionSetKey = useRef<string>('');
   const questionSetKey = questions.map(q => q.id).join(',');
   useEffect(() => {

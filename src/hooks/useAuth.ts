@@ -16,6 +16,36 @@ function identifyForClarity(user: User) {
   }
 }
 
+/** JSON comparison that is cheap enough for the small metadata objects on a user. */
+function sameJson(a: unknown, b: unknown) {
+  try {
+    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when two auth users describe the same account with the same visible data.
+ * supabase-js emits SIGNED_IN on every tab refocus and TOKEN_REFRESHED about hourly,
+ * each with a freshly parsed user object. Keeping the previous object in that case
+ * stops every `[user]` effect in the app from re-running for nothing.
+ */
+function isSameUser(a: User, b: User) {
+  return (
+    a.id === b.id &&
+    a.email === b.email &&
+    a.phone === b.phone &&
+    a.email_confirmed_at === b.email_confirmed_at &&
+    sameJson(a.user_metadata, b.user_metadata) &&
+    sameJson(a.app_metadata, b.app_metadata)
+  );
+}
+
+function keepIfSame(prev: User | null, next: User | null): User | null {
+  if (prev && next && isSameUser(prev, next)) return prev;
+  return next;
+}
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
@@ -28,7 +58,7 @@ export function useAuth() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, newSession) => {
         setSession(newSession);
-        setUser(newSession?.user ?? null);
+        setUser((prev) => keepIfSame(prev, newSession?.user ?? null));
         setLoading(false);
 
         if (newSession?.user) {
@@ -62,7 +92,7 @@ export function useAuth() {
 
     supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
       setSession(initialSession);
-      setUser(initialSession?.user ?? null);
+      setUser((prev) => keepIfSame(prev, initialSession?.user ?? null));
       if (initialSession?.user) {
         // Identify returning user in Clarity on page load
         identifyForClarity(initialSession.user);
