@@ -6,6 +6,14 @@ const local = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, 
 const iso = (y: number, m: number, d: number, h = 12, min = 0) => local(y, m, d, h, min).toISOString();
 const isParis = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Paris';
 
+describe('test time zone', () => {
+  // Local-day tests only tell local days from UTC days away from UTC, so the suite
+  // runs in Europe/Paris unless a TZ is given (e.g. TZ=UTC npx vitest run).
+  it('runs in the given TZ, or Europe/Paris by default', () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(process.env.TZ || 'Europe/Paris');
+  });
+});
+
 describe('localDayKey', () => {
   it('uses the local calendar day', () => {
     expect(localDayKey(local(2026, 12, 22, 0, 30))).toBe('2026-12-22');
