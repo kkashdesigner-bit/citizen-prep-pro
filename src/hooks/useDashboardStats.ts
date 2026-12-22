@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { countMockExamsOn } from '@/lib/examHistory';
 
 /* ──────────────────────────────────────────────
  * Types
@@ -367,7 +368,8 @@ export function useDashboardStats(): DashboardStats {
 
     // Compute everything from real data
     const today = new Date().toISOString().split('T')[0];
-    const examsToday = examHistory.filter(e => e.date?.startsWith(today)).length;
+    // Full mock exams only: theme, class, demo and training quizzes do not use up the free daily exam.
+    const examsToday = countMockExamsOn(examHistory);
     const answeredToday = allAnswers.filter(a => a.answered_at?.startsWith(today)).length;
 
     const successRate = allAnswers.length > 0

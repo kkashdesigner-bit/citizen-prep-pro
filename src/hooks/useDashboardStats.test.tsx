@@ -1,0 +1,57 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+
+const tables: Record<string, any> = {};
+function qb(table: string) {
+  const p: any = new Proxy(function () {}, {
+    get(_t, k) {
+      if (k === 'then') {
+        const r = tables[table];
+        return (res: any, rej: any) => Promise.resolve(r ?? { data: null, error: null }).then(res, rej);
+      }
+      return () => p;
+    },
+  });
+  return p;
+}
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: { from: (t: string) => qb(t), rpc: () => Promise.resolve({ data: null, error: null }) },
+}));
+const AUTH = { user: { id: 'u1' }, loading: false };
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => AUTH }));
+
+import { useDashboardStats } from '@/hooks/useDashboardStats';
+
+const entry = (date: string, extra: Record<string, unknown> = {}) =>
+  ({ date, score: 30, totalQuestions: 40, passed: false, mode: 'exam', ...extra });
+
+async function stats(history: any[]) {
+  tables.profiles = { data: { exam_history: history } };
+  tables.user_answers = { data: [] };
+  const { result } = renderHook(() => useDashboardStats());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  return result.current;
+}
+
+beforeEach(() => { for (const k of Object.keys(tables)) delete tables[k]; });
+afterEach(() => { vi.useRealTimers(); });
+
+describe('useDashboardStats: free daily mock exam', () => {
+  it('counts only the mock exams taken today', async () => {
+    const now = new Date().toISOString();
+    const s = await stats([
+      entry(now, { category: 'Rights and duties' }),
+      entry(now, { classId: 'c1' }),
+      entry(now, { mode: 'demo' }),
+      entry(now, { mode: 'training' }),
+    ]);
+    expect(s.examsToday).toBe(0);
+    expect(s.canTakeExamFree).toBe(true);
+  });
+
+  it('a mock exam taken today uses up the free mock exam', async () => {
+    const s = await stats([entry(new Date().toISOString())]);
+    expect(s.examsToday).toBe(1);
+    expect(s.canTakeExamFree).toBe(false);
+  });
+});

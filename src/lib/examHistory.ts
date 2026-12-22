@@ -206,3 +206,34 @@ export function summarizeExamHistory(history: ExamHistoryEntry[] | null | undefi
     recentScores: scored.slice(-10).map((x) => ({ score: Math.round(x.pct), passed: x.passed })),
   };
 }
+
+type HistoryLike = Pick<ExamHistoryEntry, 'date' | 'mode' | 'category' | 'classId'>;
+
+/**
+ * Whether a history entry is a full mock exam (the one free users get per day):
+ * exam mode, no theme, no Parcours class. Entries saved before the mode was stored
+ * have no `mode`; they count as mock exams unless they carry a theme or a class.
+ */
+export function isMockExamEntry(e: Partial<HistoryLike> | null | undefined): boolean {
+  if (!e || typeof e !== 'object') return false;
+  if ((e.mode ?? 'exam') !== 'exam') return false;
+  return !e.category && !e.classId;
+}
+
+/** Day of the daily allowance for a date (YYYY-MM-DD, UTC as the allowance has always used). */
+export function allowanceDay(date: Date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+const onDay = (e: Partial<HistoryLike> | null | undefined, day: string) =>
+  !!e && typeof e === 'object' && typeof e.date === 'string' && e.date.startsWith(day);
+
+/** Number of mock exams in the history taken on `day` (see allowanceDay). */
+export function countMockExamsOn(history: Partial<HistoryLike>[] | null | undefined, day: string = allowanceDay()): number {
+  return (Array.isArray(history) ? history : []).filter((e) => onDay(e, day) && isMockExamEntry(e)).length;
+}
+
+/** Number of history entries of any kind taken on `day` (see allowanceDay). */
+export function countEntriesOn(history: Partial<HistoryLike>[] | null | undefined, day: string = allowanceDay()): number {
+  return (Array.isArray(history) ? history : []).filter((e) => onDay(e, day)).length;
+}

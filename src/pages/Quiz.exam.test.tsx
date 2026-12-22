@@ -114,7 +114,7 @@ const LANG = { t: (k: string) => k, language: 'fr', setLanguage: () => {} };
 vi.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => LANG }));
 vi.mock('@/components/SEOHead', () => ({ default: () => null }));
 vi.mock('@/components/Logo', () => ({ default: () => null }));
-vi.mock('@/components/SubscriptionGate', () => ({ default: () => null }));
+vi.mock('@/components/SubscriptionGate', () => ({ default: ({ open }: any) => (open ? <div>PAYWALL</div> : null) }));
 vi.mock('@/lib/sounds', () => ({ playCorrectSound: () => {}, playIncorrectSound: () => {} }));
 vi.mock('@/components/TranslateButton', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: (m: string) => { H.toasts.push(m); }, success: () => {} } }));
@@ -560,4 +560,48 @@ describe('Quiz exam: level', () => {
       expect(shownTotal()).toBe(40);
     });
   }
+});
+
+describe('Quiz: free daily mock exam', () => {
+  const todayAt = (extra: Record<string, unknown>) =>
+    ({ date: new Date().toISOString(), score: 30, totalQuestions: 40, passed: false, ...extra });
+  const withHistory = (history: any[]) => {
+    H.historyResponder = () => ({ data: { exam_history: history }, error: null });
+  };
+  const paywall = () => screen.queryByText('PAYWALL');
+  beforeEach(() => {
+    Object.assign(SUB, { tier: 'free', isStandardOrAbove: false, isPremium: false });
+  });
+
+  it('a theme quiz, a class quiz or a demo taken today leaves the mock exam available', async () => {
+    withHistory([
+      todayAt({ mode: 'exam', category: 'Rights and duties' }),
+      todayAt({ mode: 'exam', classId: 'c1' }),
+      todayAt({ mode: 'demo' }),
+    ]);
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(paywall()).toBeNull();
+  });
+
+  it('a mock exam taken today uses up the free mock exam', async () => {
+    withHistory([todayAt({ mode: 'exam' })]);
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(paywall()).not.toBeNull();
+  });
+
+  it('a mock exam taken yesterday does not count', async () => {
+    withHistory([{ ...todayAt({ mode: 'exam' }), date: new Date(Date.now() - 36 * 3600 * 1000).toISOString() }]);
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(paywall()).toBeNull();
+  });
+
+  it('a theme quiz in exam mode stays limited as before once anything was taken today', async () => {
+    withHistory([todayAt({ mode: 'exam', category: 'Rights and duties' })]);
+    renderQuiz('/quiz?category=Rights%20and%20duties');
+    await flush(50);
+    expect(paywall()).not.toBeNull();
+  });
 });

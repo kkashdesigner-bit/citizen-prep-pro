@@ -41,6 +41,7 @@ vi.mock('@/integrations/supabase/client', () => {
 
 import {
   saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey, summarizeExamHistory,
+  isMockExamEntry, countMockExamsOn,
 } from '@/lib/examHistory';
 
 const entry = (id: string, score = 30) => ({ id, date: '2026-12-01T10:00:00.000Z', score, totalQuestions: 40, passed: false });
@@ -201,5 +202,42 @@ describe('summarizing the exam history', () => {
       expect(s).toMatchObject({ totalExams: 0, overallAccuracy: 0, bestAccuracy: 0, passRate: 0, studySeconds: 0 });
       expect(s.categoryStats).toEqual({});
     }
+  });
+});
+
+describe('daily mock exam count', () => {
+  const today = '2026-12-22';
+  const at = (day: string, extra: Record<string, unknown> = {}) =>
+    ({ date: `${day}T10:00:00.000Z`, score: 30, totalQuestions: 40, passed: false, ...extra });
+
+  it('classifies entries: only full mock exams count', () => {
+    expect(isMockExamEntry(at(today, { mode: 'exam' }))).toBe(true);
+    expect(isMockExamEntry(at(today, { mode: 'exam', category: 'Rights and duties' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { mode: 'exam', classId: 'c1' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { mode: 'demo' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { mode: 'training' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { mode: 'revision' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { mode: 'study' }))).toBe(false);
+  });
+
+  it('older entries without a mode count as a mock exam unless they have a theme or a class', () => {
+    expect(isMockExamEntry(at(today))).toBe(true);
+    expect(isMockExamEntry(at(today, { category: 'Rights and duties' }))).toBe(false);
+    expect(isMockExamEntry(at(today, { classId: 'c1' }))).toBe(false);
+  });
+
+  it('counts the mock exams of the given day only', () => {
+    const history = [
+      at('2026-12-21', { mode: 'exam' }),
+      at(today, { mode: 'exam', category: 'Rights and duties' }),
+      at(today, { mode: 'demo' }),
+      at(today, { mode: 'exam', classId: 'c1' }),
+      at(today, { mode: 'training' }),
+      null,
+      { date: null },
+    ];
+    expect(countMockExamsOn(history as any, today)).toBe(0);
+    expect(countMockExamsOn([...history, at(today, { mode: 'exam' })] as any, today)).toBe(1);
+    expect(countMockExamsOn(null, today)).toBe(0);
   });
 });

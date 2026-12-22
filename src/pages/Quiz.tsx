@@ -20,7 +20,7 @@ import {
   secondsLeft,
   writeExamSession,
 } from '@/lib/examSession';
-import { saveExamResult } from '@/lib/examHistory';
+import { saveExamResult, countMockExamsOn, countEntriesOn, isMockExamEntry, type ExamHistoryEntry } from '@/lib/examHistory';
 import { toast } from 'sonner';
 
 import QuizQuestion from '@/components/QuizQuestion';
@@ -97,34 +97,32 @@ export default function Quiz() {
     }
   }, [user, profile, authLoading, profileLoading, navigate]);
   const { updateProgress: updateClassProgress } = useParcours();
-  const [examsTakenToday, setExamsTakenToday] = useState<number | null>(null);
+  // Today's history, counted for the free daily allowance: full mock exams, and all entries.
+  const [todayCounts, setTodayCounts] = useState<{ mocks: number; all: number } | null>(null);
 
   useEffect(() => {
     if (!user) {
-      setExamsTakenToday(0);
+      setTodayCounts({ mocks: 0, all: 0 });
       return;
     }
     const fetchExams = async () => {
       const { data } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
-      if (data?.exam_history) {
-        const history = data.exam_history as any[];
-        const today = new Date().toISOString().split('T')[0];
-        const count = history.filter(e => e.date?.startsWith(today)).length;
-        setExamsTakenToday(count);
-      } else {
-        setExamsTakenToday(0);
-      }
+      const history = Array.isArray(data?.exam_history) ? (data.exam_history as unknown as ExamHistoryEntry[]) : [];
+      setTodayCounts({ mocks: countMockExamsOn(history), all: countEntriesOn(history) });
     };
     fetchExams();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // This run is a full mock exam (as it will be stored in the history).
+  const isMockExamRun = isMockExamEntry({ mode: rawMode, category: categoryParam || undefined, classId: classIdParam || undefined });
 
   // --- Tier-based access gate ---
   const [showGate, setShowGate] = useState(false);
   const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
 
   useEffect(() => {
-    if (tierLoading || examsTakenToday === null) return;
+    if (tierLoading || todayCounts === null) return;
 
     // Premium users never see gates
     if (isPremium) return;
@@ -133,15 +131,16 @@ export default function Quiz() {
       // Free users can't access study/training modes
       setGateTier('standard');
       setShowGate(true);
-    } else if (isFreeUser && rawMode === 'exam' && examsTakenToday >= 1) {
-      // Free users get 1 full exam per day
+    } else if (isFreeUser && rawMode === 'exam' && (isMockExamRun ? todayCounts.mocks : todayCounts.all) >= 1) {
+      // Free users get 1 full mock exam per day; theme and class quizzes do not use it up.
+      // An exam-mode theme or class quiz stays limited to days with nothing taken yet.
       setGateTier('standard');
       setShowGate(true);
     } else if (isStandardOrAbove && !isPremium && rawMode === 'study') {
       setGateTier('premium');
       setShowGate(true);
     }
-  }, [tierLoading, isFreeUser, isStandardOrAbove, isPremium, rawMode, examsTakenToday, classIdParam]);
+  }, [tierLoading, isFreeUser, isStandardOrAbove, isPremium, rawMode, todayCounts, classIdParam, isMockExamRun]);
 
   // Free users can take full exams (1/day) — no longer forced to demo mode
   const effectiveMode: QuizMode = rawMode;

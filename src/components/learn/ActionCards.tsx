@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { countMockExamsOn } from '@/lib/examHistory';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/hooks/useAuth';
@@ -107,8 +108,7 @@ export default function ActionCards({ nextLesson, isStandardOrAbove, onGate, per
         <Button
           className="w-full gap-2 font-semibold"
           onClick={() => {
-            const today = new Date().toISOString().split('T')[0];
-            const examsToday = examHistory?.filter((e: any) => e.date?.startsWith(today)).length || 0;
+            const examsToday = countMockExamsOn(examHistory);
 
             if (!isStandardOrAbove && examsToday >= 1) {
               onGate('standard');

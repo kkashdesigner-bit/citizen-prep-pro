@@ -78,7 +78,7 @@ export default function LearningDashboard() {
     if (themeKey && !isPremium) { openGate('premium'); return; }
     if (themeKey) {
       const dbCategory = THEMES.find(th => th.key === themeKey)?.dbCategory || themeKey;
-      navigate(`/quiz?category=${encodeURIComponent(dbCategory)}`);
+      navigate(`/quiz?mode=training&category=${encodeURIComponent(dbCategory)}`);
     } else {
       navigate('/quiz?mode=exam&limit=40');
     }
