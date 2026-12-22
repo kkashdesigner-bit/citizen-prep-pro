@@ -97,50 +97,62 @@ export default function Quiz() {
     }
   }, [user, profile, authLoading, profileLoading, navigate]);
   const { updateProgress: updateClassProgress } = useParcours();
-  // Today's history, counted for the free daily allowance: full mock exams, and all entries.
-  const [todayCounts, setTodayCounts] = useState<{ mocks: number; all: number } | null>(null);
+  // Today's history, counted for the free daily allowance: full mock exams, and all
+  // entries. Kept with the account it was read for, so counts read before sign-in
+  // completes are never used for the signed-in account.
+  const currentUserId = user?.id ?? null;
+  const [todayCounts, setTodayCounts] = useState<{ userId: string | null; mocks: number; all: number } | null>(null);
 
   useEffect(() => {
     if (!user) {
-      setTodayCounts({ mocks: 0, all: 0 });
+      setTodayCounts({ userId: null, mocks: 0, all: 0 });
       return;
     }
+    const userId = user.id;
     const fetchExams = async () => {
-      const { data } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
+      const { data } = await supabase.from('profiles').select('exam_history').eq('id', userId).maybeSingle();
       const history = Array.isArray(data?.exam_history) ? (data.exam_history as unknown as ExamHistoryEntry[]) : [];
-      setTodayCounts({ mocks: countMockExamsOn(history), all: countEntriesOn(history) });
+      setTodayCounts({ userId, mocks: countMockExamsOn(history), all: countEntriesOn(history) });
     };
     fetchExams();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+  const countsReady = !authLoading && todayCounts !== null && todayCounts.userId === currentUserId;
 
   // This run is a full mock exam (as it will be stored in the history).
   const isMockExamRun = isMockExamEntry({ mode: rawMode, category: categoryParam || undefined, classId: classIdParam || undefined });
 
   // --- Tier-based access gate ---
+  // undefined: not decided yet; null: no gate for this run; otherwise the tier the gate asks for.
+  let requiredGateTier: 'standard' | 'premium' | null | undefined;
+  if (tierLoading || !countsReady) {
+    requiredGateTier = undefined;
+  } else if (isPremium) {
+    // Premium users never see gates
+    requiredGateTier = null;
+  } else if (isFreeUser && rawMode !== 'demo' && rawMode !== 'exam' && !classIdParam) {
+    // Free users can't access study/training modes
+    requiredGateTier = 'standard';
+  } else if (isFreeUser && rawMode === 'exam' && (isMockExamRun ? todayCounts!.mocks : todayCounts!.all) >= 1) {
+    // Free users get 1 full mock exam per day; theme and class quizzes do not use it up.
+    // An exam-mode theme or class quiz stays limited to days with nothing taken yet.
+    requiredGateTier = 'standard';
+  } else if (isStandardOrAbove && !isPremium && rawMode === 'study') {
+    requiredGateTier = 'premium';
+  } else {
+    requiredGateTier = null;
+  }
+  // The exam clock runs, and a timed exam is submitted, only once this run is cleared.
+  const accessCleared = requiredGateTier === null;
+
   const [showGate, setShowGate] = useState(false);
   const [gateTier, setGateTier] = useState<'standard' | 'premium'>('standard');
 
   useEffect(() => {
-    if (tierLoading || todayCounts === null) return;
-
-    // Premium users never see gates
-    if (isPremium) return;
-
-    if (isFreeUser && rawMode !== 'demo' && rawMode !== 'exam' && !classIdParam) {
-      // Free users can't access study/training modes
-      setGateTier('standard');
-      setShowGate(true);
-    } else if (isFreeUser && rawMode === 'exam' && (isMockExamRun ? todayCounts.mocks : todayCounts.all) >= 1) {
-      // Free users get 1 full mock exam per day; theme and class quizzes do not use it up.
-      // An exam-mode theme or class quiz stays limited to days with nothing taken yet.
-      setGateTier('standard');
-      setShowGate(true);
-    } else if (isStandardOrAbove && !isPremium && rawMode === 'study') {
-      setGateTier('premium');
-      setShowGate(true);
-    }
-  }, [tierLoading, isFreeUser, isStandardOrAbove, isPremium, rawMode, todayCounts, classIdParam, isMockExamRun]);
+    if (!requiredGateTier) return;
+    setGateTier(requiredGateTier);
+    setShowGate(true);
+  }, [requiredGateTier]);
 
   // Free users can take full exams (1/day) — no longer forced to demo mode
   const effectiveMode: QuizMode = rawMode;
@@ -300,13 +312,14 @@ export default function Quiz() {
     }
   };
 
-  // Start the clock once the questions are on screen (not while they load)
+  // Start the clock once the questions are on screen (not while they load) and the
+  // run is cleared to go ahead (not while the access check runs or the paywall shows)
   useEffect(() => {
-    if (!isTimed || deadline !== null || loading || questions.length === 0) return;
+    if (!isTimed || deadline !== null || loading || questions.length === 0 || !accessCleared) return;
     const start = Date.now();
     setNow(start);
     setDeadline(start + EXAM_DURATION_S * 1000);
-  }, [isTimed, deadline, loading, questions.length]);
+  }, [isTimed, deadline, loading, questions.length, accessCleared]);
 
   // Refresh the clock every second, and as soon as the page is visible again
   useEffect(() => {
@@ -328,7 +341,6 @@ export default function Quiz() {
   const timeRemaining = isTimed && deadline !== null ? secondsLeft(deadline, now) : EXAM_DURATION_S;
 
   // A stored exam only resumes for the account that started it
-  const currentUserId = user?.id ?? null;
   const resumeBelongsToOther = resumed !== null && !authLoading && resumed.userId !== currentUserId;
   useEffect(() => {
     if (!resumeBelongsToOther) return;
@@ -568,9 +580,9 @@ export default function Quiz() {
   // Time is up: submit the answers given so far through the normal finish path
   useEffect(() => {
     if (!isTimed || deadline === null || timeRemaining > 0) return;
-    if (loading || questions.length === 0 || authLoading || resumeBelongsToOther) return;
+    if (loading || questions.length === 0 || authLoading || resumeBelongsToOther || !accessCleared) return;
     handleFinish();
-  }, [isTimed, deadline, timeRemaining, loading, questions.length, authLoading, resumeBelongsToOther, handleFinish]);
+  }, [isTimed, deadline, timeRemaining, loading, questions.length, authLoading, resumeBelongsToOther, accessCleared, handleFinish]);
 
   const handleRetry = useCallback(() => {
     sessionStorage.removeItem('quizResults');

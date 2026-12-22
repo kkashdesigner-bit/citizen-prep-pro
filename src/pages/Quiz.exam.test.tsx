@@ -598,6 +598,63 @@ describe('Quiz: free daily mock exam', () => {
     expect(paywall()).toBeNull();
   });
 
+  it('while the paywall is shown the exam clock does not run and nothing is submitted', async () => {
+    withHistory([todayAt({ mode: 'exam' })]);
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(paywall()).not.toBeNull();
+    await flush(46 * MIN);
+    expect(historyWrites()).toBe(0);
+    expect(screen.queryByText('RESULTS PAGE')).toBeNull();
+    expect(resultsMounts).toBe(0);
+    expect(sessionStorage.getItem(EXAM_KEY)).toBeNull();
+  });
+
+  it('the exam clock waits until today\'s exams are known', async () => {
+    // Today's history takes longer to arrive than the exam lasts
+    H.historyResponder = () => new Promise((r) => setTimeout(() => r({ data: { exam_history: [todayAt({ mode: 'exam' })] }, error: null }), 50 * MIN));
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    await flush(46 * MIN);
+    expect(historyWrites()).toBe(0);
+    expect(screen.queryByText('RESULTS PAGE')).toBeNull();
+    await flush(5 * MIN);
+    expect(paywall()).not.toBeNull();
+    await flush(46 * MIN);
+    expect(historyWrites()).toBe(0);
+    expect(screen.queryByText('RESULTS PAGE')).toBeNull();
+  });
+
+  it('starts the clock once a free user is cleared to take the exam', async () => {
+    withHistory([]);
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(paywall()).toBeNull();
+    expect(timer()).toBe('45:00');
+    await flush(10 * MIN);
+    expect(timer()).toBe('35:00');
+  });
+
+  it('a resumed exam whose time ran out is submitted for a free user cleared to take it', async () => {
+    withHistory([]);
+    const first = renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    await key('1'); await flush(1000);
+    const snapshot = sessionStorage.getItem(EXAM_KEY)!;
+    expect(snapshot).not.toBeNull();
+    first.unmount();
+    sessionStorage.setItem(EXAM_KEY, snapshot);
+    vi.setSystemTime(Date.now() + 50 * MIN);
+
+    renderQuiz('/quiz?mode=exam&limit=40');
+    await flush(50);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(resultsMounts).toBe(1);
+    await flush(5000);
+    expect(historyWrites()).toBe(1);
+    expect(storedResult().answeredCount).toBe(1);
+  });
+
   it('a theme quiz in exam mode stays limited as before once anything was taken today', async () => {
     withHistory([todayAt({ mode: 'exam', category: 'Rights and duties' })]);
     renderQuiz('/quiz?category=Rights%20and%20duties');
