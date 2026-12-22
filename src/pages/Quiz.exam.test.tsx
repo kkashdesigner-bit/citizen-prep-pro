@@ -445,18 +445,71 @@ describe('Quiz: recording answers', () => {
     expect(eloUpdates()).toHaveLength(1);
   });
 
-  it('revision: changing an answer does not add a second row or a second rating update', async () => {
+  it('revision: records the final answer once, when the quiz is finished', async () => {
     H.pastAnswers = [{ question_id: 1001, is_correct: false }, { question_id: 2002, is_correct: false }];
     renderQuiz('/quiz?mode=revision');
     await flush(50);
     const id = currentQuestionId();
     // No feedback in revision: the options stay clickable after answering
     const pick = async (o: string) => { await act(() => { fireEvent.click(screen.getByText(`${o}${id}`)); }); await flush(50); };
-    await pick('B'); await pick('A'); await pick('B');
+    await pick('B'); await pick('A');
+    // Nothing is recorded while the answer can still be changed
+    expect(answerRows()).toHaveLength(0);
+    expect(eloUpdates()).toHaveLength(0);
+    expect(reviewUpdates()).toHaveLength(0);
+
+    await finishExam();
+    await flush(5000);
     expect(answerRows()).toHaveLength(1);
     expect(answerRows()[0].question_id).toBe(id);
+    expect(answerRows()[0].selected_answer).toBe(`A${id}`);
+    expect(answerRows()[0].is_correct).toBe(true);
     expect(eloUpdates()).toHaveLength(1);
+    expect(eloUpdates()[0][1]).toMatchObject({ p_question_id: id, p_is_correct: true });
     expect(reviewUpdates()).toHaveLength(1);
+    // A correct answer gives a passing review quality (an incorrect one gives 1)
+    expect(reviewUpdates()[0].row.last_quality).toBeGreaterThanOrEqual(2);
+    // The stored answer matches the scored one
+    expect(storedResult().score).toBe(1);
+  });
+
+  it('revision: a changed answer that ends up wrong is recorded as wrong', async () => {
+    H.pastAnswers = [{ question_id: 1001, is_correct: false }, { question_id: 2002, is_correct: false }];
+    renderQuiz('/quiz?mode=revision');
+    await flush(50);
+    const id = currentQuestionId();
+    const pick = async (o: string) => { await act(() => { fireEvent.click(screen.getByText(`${o}${id}`)); }); await flush(50); };
+    await pick('A'); await pick('B');
+    await finishExam();
+    await flush(5000);
+    expect(answerRows()).toHaveLength(1);
+    expect(answerRows()[0].selected_answer).toBe(`B${id}`);
+    expect(answerRows()[0].is_correct).toBe(false);
+    expect(eloUpdates()).toHaveLength(1);
+    expect(eloUpdates()[0][1].p_is_correct).toBe(false);
+    expect(reviewUpdates()[0].row.last_quality).toBe(1);
+    expect(storedResult().score).toBe(0);
+  });
+
+  it('demo: records no answers', async () => {
+    const csv = 'question_text;option_a;option_b;option_c;option_d;correct_answer\n'
+      + Array.from({ length: 5 }, (_, i) => `D${i};a${i};b${i};c${i};d${i};option_a`).join('\n');
+    vi.stubGlobal('fetch', async () => ({ ok: true, text: async () => csv }));
+    try {
+      renderQuiz('/quiz?mode=demo');
+      await flush(50);
+      const n = screen.getAllByText(/^D\d$/)[0].textContent!.slice(1);
+      await act(() => { fireEvent.click(screen.getByText(`b${n}`)); }); await flush(50);
+      await act(() => { fireEvent.click(screen.getByText(`a${n}`)); }); await flush(50);
+      await finishExam();
+      await flush(5000);
+      expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+      expect(answerRows()).toHaveLength(0);
+      expect(eloUpdates()).toHaveLength(0);
+      expect(reviewUpdates()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('training: one row per answered question', async () => {

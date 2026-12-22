@@ -373,9 +373,13 @@ export default function Quiz() {
   // A reload does not run this cleanup, which is what lets it resume.
   useEffect(() => () => clearExamSession(), []);
 
-  // Answers recorded (user_answers, Elo, review schedule) in this attempt. An exam
-  // records its final answers once, when it is submitted; the other modes record
-  // the first answer to each question, so changing it never counts twice.
+  // Modes that show feedback lock a question once it is answered.
+  const locksAfterAnswer = effectiveMode === 'study' || effectiveMode === 'training' || !!classIdParam;
+  // Answers recorded (user_answers, Elo, review schedule) in this attempt. Where the
+  // answer can still be changed (exam, revision), the final answers are recorded
+  // once, when the quiz is finished, so what is stored matches what is scored.
+  // Modes that lock a question record its answer right away.
+  const recordsAtFinish = effectiveMode === 'exam' || !locksAfterAnswer;
   const recordedRef = useRef<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
   const attemptKey = `${quizIdentity}|${questionSetKey}`;
   const recordedIds = () => {
@@ -390,7 +394,7 @@ export default function Quiz() {
     const timeSpentMs = Date.now() - questionStartTime.current;
     questionTimes.current[question.id] = timeSpentMs;
     setAnswers((prev) => ({ ...prev, [question.id]: answer }));
-    if (effectiveMode !== 'exam') {
+    if (!recordsAtFinish) {
       const ids = recordedIds();
       if (!ids.has(question.id)) {
         ids.add(question.id);
@@ -517,8 +521,8 @@ export default function Quiz() {
       })
       .filter((e): e is QuizError => e !== null);
 
-    // Exam: record each answered question once, with its final answer
-    if (effectiveMode === 'exam') {
+    // Record each answered question once, with its final answer
+    if (recordsAtFinish) {
       const ids = recordedIds();
       const toRecord = questions
         .filter((q) => answers[q.id] !== undefined && !ids.has(q.id))
@@ -575,7 +579,7 @@ export default function Quiz() {
     // Navigate to the results page
     navigate('/results');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, questions, startTime, isTimed, deadline, classIdParam, categoryParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate, t, effectiveMode, saveAnswers, attemptKey]);
+  }, [answers, questions, startTime, isTimed, deadline, classIdParam, categoryParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate, t, effectiveMode, saveAnswers, attemptKey, recordsAtFinish]);
 
   // Time is up: submit the answers given so far through the normal finish path
   useEffect(() => {
@@ -647,7 +651,7 @@ export default function Quiz() {
   const currentQuestion = questions[currentIndex];
   if (!currentQuestion) return null;
   const answeredCount = Object.keys(answers).length;
-  const showFeedback = effectiveMode === 'study' || effectiveMode === 'training' || !!classIdParam;
+  const showFeedback = locksAfterAnswer;
   const progressPercent = ((currentIndex + 1) / questions.length) * 100;
   const completedPercent = Math.round((answeredCount / questions.length) * 100);
 
