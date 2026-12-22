@@ -53,10 +53,12 @@ INSERT INTO public.user_answers (user_id, question_id, selected_answer, is_corre
 \ir ../migrations/20261222000001_question_retire.sql
 \ir ../migrations/20261222000002_question_type.sql
 \ir ../migrations/20261222000003_append_exam_result.sql
+\ir ../migrations/20261222000004_append_exam_result_class_pass.sql
 -- Applying twice must be harmless.
 \ir ../migrations/20261222000001_question_retire.sql
 \ir ../migrations/20261222000002_question_type.sql
 \ir ../migrations/20261222000003_append_exam_result.sql
+\ir ../migrations/20261222000004_append_exam_result_class_pass.sql
 
 UPDATE public.questions SET retired_at = now(), retired_reason = 'test' WHERE id = 11;
 
@@ -141,6 +143,17 @@ SELECT pg_temp.expect_value('append after legacy entry', 'authenticated', 'bbbbb
   $q$SELECT public.append_exam_result('00000000-0000-0000-0000-0000000000c1', 30, 40)::text$q$, 'true');
 SELECT pg_temp.expect_value('legacy entry plus new one', 'postgres', NULL,
   $q$SELECT jsonb_array_length(exam_history)::text FROM public.profiles WHERE id = 'bbbbbbbb-0000-0000-0000-000000000002'$q$, '2');
+
+-- Pass mark: 70% for a class quiz (class id given), 80% otherwise.
+SELECT pg_temp.expect_value('class quiz 28/40 passes at 70%', 'authenticated', 'bbbbbbbb-0000-0000-0000-000000000001',
+  $q$SELECT public.append_exam_result('00000000-0000-0000-0000-0000000000e1', 28, 40, 'exam', NULL, 'class-3')::text$q$, 'true');
+SELECT pg_temp.expect_value('exam 28/40 without class fails at 80%', 'authenticated', 'bbbbbbbb-0000-0000-0000-000000000001',
+  $q$SELECT public.append_exam_result('00000000-0000-0000-0000-0000000000e2', 28, 40, 'exam')::text$q$, 'true');
+SELECT pg_temp.expect_value('blank class id counts as no class', 'authenticated', 'bbbbbbbb-0000-0000-0000-000000000001',
+  $q$SELECT public.append_exam_result('00000000-0000-0000-0000-0000000000e3', 28, 40, 'training', NULL, '   ')::text$q$, 'true');
+SELECT pg_temp.expect_value('passed flags: class 70%, others 80%', 'postgres', NULL,
+  $q$SELECT string_agg(right(e->>'id', 2) || '=' || (e->>'passed'), ',' ORDER BY e->>'id') FROM public.profiles p, jsonb_array_elements(p.exam_history) e
+     WHERE p.id = 'bbbbbbbb-0000-0000-0000-000000000001' AND e->>'id' LIKE '%0000e_'$q$, 'e1=true,e2=false,e3=false');
 
 -- Large class quizzes and the optional timeSpent / categoryBreakdown fields.
 SELECT pg_temp.expect_value('class quiz of 424 questions is saved', 'authenticated', 'bbbbbbbb-0000-0000-0000-000000000003',
