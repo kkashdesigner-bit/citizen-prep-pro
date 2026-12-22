@@ -55,3 +55,21 @@ describe('useDashboardStats: free daily mock exam', () => {
     expect(s.canTakeExamFree).toBe(false);
   });
 });
+
+describe('useDashboardStats: streak', () => {
+  const local = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min);
+
+  it('exam just after midnight and the day before → 2', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(local(2026, 12, 22, 11));
+    const s = await stats([entry(local(2026, 12, 21, 9).toISOString()), entry(local(2026, 12, 22, 0, 30).toISOString())]);
+    expect(s.streak).toBe(2);
+  });
+
+  it('nothing yet today keeps the streak that ended yesterday', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(local(2026, 12, 22, 11));
+    const s = await stats([19, 20, 21].map((d) => entry(local(2026, 12, d, 18).toISOString())));
+    expect(s.streak).toBe(3);
+  });
+});

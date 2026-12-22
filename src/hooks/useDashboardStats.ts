@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { countMockExamsOn } from '@/lib/examHistory';
+import { dailyStreak } from '@/lib/streak';
 
 /* ──────────────────────────────────────────────
  * Types
@@ -101,37 +102,8 @@ const ALL_DB_CATEGORIES = Object.keys(CATEGORY_LABELS);
  * ─────────────────────────────────────────────── */
 
 function computeStreak(examHistory: ExamHistoryEntry[]): number {
-    if (examHistory.length === 0) return 0;
-
-    // Get unique dates sorted descending
-    const dates = [...new Set(examHistory.map(e => e.date?.split('T')[0]).filter(Boolean))].sort().reverse();
-    if (dates.length === 0) return 0;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    let streak = 0;
-    for (let i = 0; i < dates.length; i++) {
-        const expectedDate = new Date(today);
-        expectedDate.setDate(expectedDate.getDate() - i);
-        const expected = expectedDate.toISOString().split('T')[0];
-
-        if (dates[i] === expected) {
-            streak++;
-        } else if (i === 0) {
-            // Allow yesterday if no activity today
-            const yesterday = new Date(today);
-            yesterday.setDate(yesterday.getDate() - 1);
-            if (dates[i] === yesterday.toISOString().split('T')[0]) {
-                streak = 1;
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    return streak;
+    // Consecutive local calendar days with an exam or quiz
+    return dailyStreak(examHistory.map(e => e?.date));
 }
 
 function computeWeeklyActivity(answers: UserAnswer[]): number[] {

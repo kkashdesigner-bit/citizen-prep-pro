@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { dailyStreak } from '@/lib/streak';
 
 /**
  * Lightweight hook that computes the user's daily activity streak
@@ -27,41 +28,8 @@ export function useStreak(): number {
 
       if (!data || data.length === 0) { setStreak(0); return; }
 
-      // Get unique dates
-      const dates = [...new Set(
-        data.map(r => r.answered_at?.split('T')[0]).filter(Boolean)
-      )].sort().reverse();
-
-      if (dates.length === 0) { setStreak(0); return; }
-
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      let count = 0;
-      for (let i = 0; i < dates.length; i++) {
-        const expected = new Date(today);
-        expected.setDate(expected.getDate() - i);
-        const expectedStr = expected.toISOString().split('T')[0];
-
-        if (dates.includes(expectedStr)) {
-          count++;
-        } else if (i === 0) {
-          // No activity today — check if yesterday starts the streak
-          const yesterday = new Date(today);
-          yesterday.setDate(yesterday.getDate() - 1);
-          if (dates.includes(yesterday.toISOString().split('T')[0])) {
-            count = 1;
-            // Shift: next iteration should check day before yesterday
-            today.setDate(today.getDate() - 1);
-          } else {
-            break;
-          }
-        } else {
-          break;
-        }
-      }
-
-      setStreak(count);
+      // Consecutive local calendar days with at least one answer
+      setStreak(dailyStreak(data.map(r => r.answered_at)));
     };
 
     compute();
