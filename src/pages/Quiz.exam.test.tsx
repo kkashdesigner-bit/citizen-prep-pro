@@ -97,6 +97,8 @@ vi.mock('@/integrations/supabase/client', () => {
       from: (t: string) => mk(t),
       rpc: (...a: any[]) => { H.rpcs.push(a); return Promise.resolve({ error: null }); },
       functions: { invoke: async () => ({ error: null }) },
+      // The session follows the signed-in user of the test
+      auth: { getSession: async () => ({ data: { session: H.auth.user ? { user: H.auth.user } : null }, error: null }) },
     },
   };
 });

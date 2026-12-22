@@ -108,28 +108,76 @@ export function readPendingAnswers(userId: string): PendingAnswerBatch[] {
   }
 }
 
-function writePendingAnswers(userId: string, list: PendingAnswerBatch[]) {
+/** Writes the list to memory and localStorage. False when localStorage refused it. */
+function writePendingAnswers(userId: string, list: PendingAnswerBatch[]): boolean {
   if (list.length === 0) memory.delete(userId);
   else memory.set(userId, list);
   try {
     if (list.length === 0) localStorage.removeItem(pendingAnswersKey(userId));
     else localStorage.setItem(pendingAnswersKey(userId), JSON.stringify(list));
+    return true;
   } catch {
     storageFailed = true;
+    return false;
   }
+}
+
+/** Whether localStorage still holds one of these answers of `userId`. */
+function storedStill(userId: string, ids: Set<string>): boolean {
+  try {
+    const raw = localStorage.getItem(pendingAnswersKey(userId));
+    if (!raw) return false;
+    return validBatches(JSON.parse(raw), userId).some((b) => b.answers.some((a) => ids.has(a.id)));
+  } catch {
+    return false;
+  }
+}
+
+type LockManagerLike = { request: <T>(name: string, cb: () => Promise<T>) => Promise<T> };
+
+/** Runs `fn` while holding a lock shared by this site's tabs, when the browser has one. */
+function withTabLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined'
+    ? (navigator as unknown as { locks?: LockManagerLike }).locks
+    : undefined;
+  if (locks && typeof locks.request === 'function') {
+    let started = false;
+    // Without the lock (request refused), run anyway; never run `fn` a second time
+    return locks.request(name, () => { started = true; return fn(); })
+      .catch((e) => { if (started) throw e; return fn(); });
+  }
+  return fn();
+}
+
+/**
+ * Changes the kept answers of `userId` (read, change, write) while holding a lock
+ * shared by the tabs, so that two tabs never overwrite each other's change. The
+ * lock is held only for the change itself, never while waiting for the network.
+ * Within one tab the change runs in one go, so it needs no queue of its own.
+ */
+function updatePendingAnswers<T>(userId: string, change: (list: PendingAnswerBatch[]) => T): Promise<T> {
+  return withTabLock(`${pendingAnswersKey(userId)}:storage`, async () => change(readPendingAnswers(userId)));
 }
 
 /**
  * Removes the given answers of a batch from the device and returns those that were
  * still there (another tab may have saved them meanwhile). Called right after they
  * are saved and before Elo / reviews are updated: if the app closes in between,
- * the update is skipped rather than done twice.
+ * the update is skipped rather than done twice. Returns null, and keeps them, when
+ * the device could not be updated: they are saved again (without a new row) and
+ * learned from once the device can be updated.
  */
-function takeAnswers(userId: string, batchId: string, answerIds: string[]): PendingAnswer[] {
+function takeAnswers(userId: string, batchId: string, answerIds: string[]): Promise<PendingAnswer[] | null> {
+  return updatePendingAnswers(userId, (list) => takeFrom(userId, list, batchId, answerIds));
+}
+
+function takeFrom(
+  userId: string, list: PendingAnswerBatch[], batchId: string, answerIds: string[],
+): PendingAnswer[] | null {
   const ids = new Set(answerIds);
   const taken: PendingAnswer[] = [];
   const next: PendingAnswerBatch[] = [];
-  for (const b of readPendingAnswers(userId)) {
+  for (const b of list) {
     if (b.id !== batchId) { next.push(b); continue; }
     const rest = b.answers.filter((a) => {
       if (!ids.has(a.id)) return true;
@@ -138,8 +186,40 @@ function takeAnswers(userId: string, batchId: string, answerIds: string[]): Pend
     });
     if (rest.length > 0) next.push({ ...b, answers: rest });
   }
-  writePendingAnswers(userId, next);
+  if (taken.length === 0) return taken;
+  if (!writePendingAnswers(userId, next) && storedStill(userId, new Set(taken.map((a) => a.id)))) {
+    // localStorage still has them (e.g. full): learning now would be repeated on the
+    // next load, so keep them in this tab too and try again later
+    memory.set(userId, list);
+    return null;
+  }
   return taken;
+}
+
+/** The session now belongs to another account (or to none): nothing is sent for `userId`. */
+class AccountChangedError extends Error {
+  constructor() {
+    super('The signed-in account changed; answers kept for their account');
+    this.name = 'AccountChangedError';
+  }
+}
+
+/** The kept answers could not be updated on this device after a save. */
+class DeviceNotUpdatedError extends Error {
+  constructor() {
+    super('Saved answers could not be removed from this device yet');
+    this.name = 'DeviceNotUpdatedError';
+  }
+}
+
+/** Whether the current session (read locally, no network) is the one of `userId`. */
+async function sessionIs(userId: string): Promise<boolean> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.user?.id === userId;
+  } catch {
+    return false;
+  }
 }
 
 interface WriteResult { ok: boolean; permanent: boolean; error: unknown }
@@ -147,15 +227,19 @@ interface WriteResult { ok: boolean; permanent: boolean; error: unknown }
 /**
  * Whether a refused write will be refused again: invalid data or a missing
  * question (Postgres classes 22 and 23) or another client error. Network
- * failures, server errors, 408, 429 and 401 (session to refresh) are worth retrying.
+ * failures, server errors, 408 and 429 are worth retrying, and so are refusals
+ * tied to the session (401, 403, 42501: expired session, or another account
+ * signed in meanwhile), which say nothing about the answers themselves.
  */
 function isPermanent(error: { code?: unknown } | null, status: unknown): boolean {
   const code = typeof error?.code === 'string' ? error.code : '';
+  if (code === '42501') return false;
   if (/^2[23][0-9A-Z]{3}$/.test(code)) return true;
-  return typeof status === 'number' && status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+  return typeof status === 'number' && status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
 }
 
 async function writeRows(userId: string, answers: PendingAnswer[]): Promise<WriteResult> {
+  if (!(await sessionIs(userId))) return { ok: false, permanent: false, error: new AccountChangedError() };
   const rows = answers.map((a) => ({
     id: a.id,
     user_id: userId,
@@ -188,7 +272,9 @@ async function saveOnce(userId: string): Promise<void> {
   for (const batch of readPendingAnswers(userId)) {
     const all = await writeRows(userId, batch.answers);
     if (all.ok) {
-      await learn(userId, takeAnswers(userId, batch.id, batch.answers.map((a) => a.id)));
+      const taken = await takeAnswers(userId, batch.id, batch.answers.map((a) => a.id));
+      if (!taken) throw new DeviceNotUpdatedError();
+      await learn(userId, taken);
       continue;
     }
     if (!all.permanent) throw all.error;
@@ -198,7 +284,8 @@ async function saveOnce(userId: string): Promise<void> {
     for (const a of batch.answers) {
       const one = await writeRows(userId, [a]);
       if (!one.ok && !one.permanent) throw one.error;
-      const taken = takeAnswers(userId, batch.id, [a.id]);
+      const taken = await takeAnswers(userId, batch.id, [a.id]);
+      if (!taken) throw new DeviceNotUpdatedError();
       if (one.ok) await learn(userId, taken);
       else console.error('Answer refused by the server, not kept:', one.error);
     }
@@ -213,6 +300,8 @@ async function saveWithRetries(userId: string): Promise<boolean> {
       await saveOnce(userId);
       return true;
     } catch (e) {
+      // Another account is signed in, or none: wait for this account to come back
+      if (e instanceof AccountChangedError) return false;
       if (attempt >= RETRY_DELAYS_MS.length) {
         console.error('Answers not saved yet, kept on this device:', e);
         return false;
@@ -220,19 +309,6 @@ async function saveWithRetries(userId: string): Promise<boolean> {
       await wait(RETRY_DELAYS_MS[attempt]);
     }
   }
-}
-
-type LockManagerLike = { request: <T>(name: string, cb: () => Promise<T>) => Promise<T> };
-
-/** Runs `fn` while holding a lock shared by this site's tabs, when the browser has one. */
-function withTabLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
-  const locks = typeof navigator !== 'undefined'
-    ? (navigator as unknown as { locks?: LockManagerLike }).locks
-    : undefined;
-  if (locks && typeof locks.request === 'function') {
-    return locks.request(name, fn).catch(() => fn());
-  }
-  return fn();
 }
 
 // Saves for one account run one after another (and across tabs, where locks
@@ -255,7 +331,7 @@ function enqueue(userId: string): Promise<boolean> {
  * saved together with any earlier answers that could not be saved. Resolves to
  * false when something is still kept for a later call.
  */
-export function saveAnswerBatch(userId: string, answers: NewAnswer[]): Promise<boolean> {
+export async function saveAnswerBatch(userId: string, answers: NewAnswer[]): Promise<boolean> {
   if (answers.length > 0) {
     const now = new Date().toISOString();
     const batch: PendingAnswerBatch = {
@@ -274,7 +350,7 @@ export function saveAnswerBatch(userId: string, answers: NewAnswer[]): Promise<b
         return p;
       }),
     };
-    writePendingAnswers(userId, [...readPendingAnswers(userId), batch]);
+    await updatePendingAnswers(userId, (list) => { writePendingAnswers(userId, [...list, batch]); });
   }
   return flushPendingAnswers(userId);
 }

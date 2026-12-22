@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-type Outcome = 'network' | 'lost' | '5xx' | '401' | null;
+type Outcome = 'network' | 'lost' | '5xx' | '401' | '403' | null;
 
 const H = vi.hoisted(() => ({
   // Server-side user_answers, by id (ON CONFLICT (id) DO NOTHING)
@@ -12,6 +12,8 @@ const H = vi.hoisted(() => ({
   answerWrites: [] as { rows: any[]; options: any }[],
   rpcs: [] as any[],
   reviewUpserts: [] as any[],
+  // User of the session shared by this site's tabs (null = signed out)
+  sessionUser: 'u1' as string | null,
 }));
 
 vi.mock('@/integrations/supabase/client', () => {
@@ -37,6 +39,9 @@ vi.mock('@/integrations/supabase/client', () => {
           out = { error: { message: 'Bad gateway', code: '' }, status: 502 };
         } else if (outcome === '401') {
           out = { error: { message: 'JWT expired', code: 'PGRST301' }, status: 401 };
+        } else if (outcome === '403' || rows.some((r: any) => r.user_id !== H.sessionUser)) {
+          // Row-level policy: rows of another user than the session's are refused
+          out = { error: { message: 'new row violates row-level security policy', code: '42501' }, status: 403 };
         } else if (rows.some((r: any) => H.deletedQuestions.has(r.question_id))) {
           out = { error: { message: 'violates foreign key constraint', code: '23503' }, status: 409 };
         } else {
@@ -58,6 +63,11 @@ vi.mock('@/integrations/supabase/client', () => {
   return {
     supabase: {
       from: (t: string) => mk(t),
+      auth: {
+        getSession: () => Promise.resolve({
+          data: { session: H.sessionUser ? { user: { id: H.sessionUser } } : null }, error: null,
+        }),
+      },
       rpc: (...a: any[]) => { H.rpcs.push(a); return Promise.resolve({ error: null }); },
     },
   };
@@ -80,7 +90,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'));
   H.rows = new Map(); H.answerOutcomes = []; H.answerWrites = []; H.rpcs = []; H.reviewUpserts = [];
-  H.deletedQuestions = new Set();
+  H.deletedQuestions = new Set(); H.sessionUser = 'u1';
   localStorage.clear();
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -255,6 +265,7 @@ describe('saving the answers of a finished quiz', () => {
     // u1's batch copied under u2's key (e.g. mixed-up storage)
     localStorage.setItem(pendingAnswersKey('u2'), localStorage.getItem(pendingAnswersKey('u1'))!);
 
+    H.sessionUser = 'u2';
     expect(await run(flushPendingAnswers('u2'))).toBe(true);
     expect(H.answerWrites).toHaveLength(3);
     expect(await run(saveAnswerBatch('u2', answers(7)))).toBe(true);
@@ -304,5 +315,136 @@ describe('saving the answers of a finished quiz', () => {
     H.rpcs.push = (...a: any[]) => { seen.push(readPendingAnswers('u1')); return push(...a); };
     expect(await run(saveAnswerBatch('u1', answers(1)))).toBe(true);
     expect(seen).toEqual([[]]);
+  });
+});
+
+describe('when the account changes', () => {
+  it('keeps the answers for their account when another account signs in during the retries', async () => {
+    H.answerOutcomes = ['network'];
+    const p = saveAnswerBatch('u1', answers(1, 2, 3));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(H.answerWrites).toHaveLength(1);
+    // Another account signs in (the session is shared by the tabs) before the retry
+    H.sessionUser = 'u2';
+    expect(await run(p)).toBe(false);
+    // Nothing sent for u1 under u2's session, nothing dropped, nothing learned
+    expect(H.answerWrites).toHaveLength(1);
+    expect(H.rows.size).toBe(0);
+    expect(elo()).toEqual([]);
+    expect(reviews()).toEqual([]);
+    expect(readPendingAnswers('u1')[0].answers.map((a) => a.question_id)).toEqual([1, 2, 3]);
+
+    // Signed out: nothing sent either
+    H.sessionUser = null;
+    expect(await run(flushPendingAnswers('u1'))).toBe(false);
+    expect(H.answerWrites).toHaveLength(1);
+
+    // u1 is back: saved once, learned once
+    H.sessionUser = 'u1';
+    expect(await run(flushPendingAnswers('u1'))).toBe(true);
+    expect(serverQuestionIds()).toEqual([1, 2, 3]);
+    expect([...H.rows.values()].every((r) => r.user_id === 'u1')).toBe(true);
+    expect(elo()).toEqual([1, 2, 3]);
+    expect(reviews()).toEqual([1, 2, 3]);
+    expect(readPendingAnswers('u1')).toEqual([]);
+    expect(await run(flushPendingAnswers('u1'))).toBe(true);
+    expect(elo()).toEqual([1, 2, 3]);
+  });
+
+  it('keeps the answers when the server refuses them for the session (403 / 42501)', async () => {
+    failAll('403');
+    expect(await run(saveAnswerBatch('u1', answers(1, 2)))).toBe(false);
+    // Retried as a whole, not dropped one by one
+    expect(H.answerWrites.map((w) => w.rows.length)).toEqual([2, 2, 2]);
+    expect(readPendingAnswers('u1')[0].answers.map((a) => a.question_id)).toEqual([1, 2]);
+    expect(elo()).toEqual([]);
+
+    expect(await run(flushPendingAnswers('u1'))).toBe(true);
+    expect(serverQuestionIds()).toEqual([1, 2]);
+    expect(elo()).toEqual([1, 2]);
+  });
+});
+
+describe('several tabs', () => {
+  type Locks = { request: (name: string, cb: () => Promise<unknown>) => Promise<unknown> };
+  // navigator.locks shared by the tabs: one holder per name, the others wait their turn
+  const installLocks = () => {
+    const tails = new Map<string, Promise<unknown>>();
+    const locks: Locks = {
+      request: (name, cb) => {
+        const result = (tails.get(name) ?? Promise.resolve()).then(() => cb());
+        tails.set(name, result.catch(() => undefined));
+        return result;
+      },
+    };
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+  };
+  // Another tab: the same code with its own memory, sharing localStorage and the locks
+  const openTab = async (): Promise<typeof import('@/lib/pendingAnswers')> => {
+    vi.resetModules();
+    return import('@/lib/pendingAnswers');
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (navigator as unknown as { locks?: Locks }).locks;
+  });
+
+  it('does not lose a quiz finished in one tab while another tab removes its saved answers', async () => {
+    installLocks();
+    failAll();
+    await run(saveAnswerBatch('u1', answers(1)));
+    const tabB = await openTab();
+    const key = pendingAnswersKey('u1');
+
+    // Once tab A's write succeeds, tab B finishes a quiz right when tab A reads the
+    // kept answers to remove the saved ones (between its read and its write)
+    let armed = false;
+    let tabBSave: Promise<boolean> | null = null;
+    const push = H.answerWrites.push.bind(H.answerWrites);
+    H.answerWrites.push = (...w: any[]) => { armed = true; return push(...w); };
+    const getItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k: string) {
+      const v = getItem.call(this, k);
+      if (k === key && armed && !tabBSave) {
+        armed = false;
+        tabBSave = tabB.saveAnswerBatch('u1', answers(9));
+      }
+      return v;
+    });
+
+    expect(await run(flushPendingAnswers('u1'))).toBe(true);
+    expect(tabBSave).not.toBeNull();
+    expect(await run(tabBSave!)).toBe(true);
+    expect(serverQuestionIds()).toEqual([1, 9]);
+    expect(elo()).toEqual([1, 9]);
+    expect(readPendingAnswers('u1')).toEqual([]);
+  });
+
+  it('learns once when the device cannot rewrite the kept answers after a save', async () => {
+    failAll();
+    await run(saveAnswerBatch('u1', answers(1)));
+    failAll();
+    await run(saveAnswerBatch('u1', answers(2)));
+    expect(readPendingAnswers('u1').map((b) => b.answers[0].question_id)).toEqual([1, 2]);
+
+    // Storage full: the kept answers cannot be rewritten; the first write succeeds, the network then drops
+    const key = pendingAnswersKey('u1');
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === key) throw new DOMException('quota', 'QuotaExceededError');
+      return setItem.call(this, k, v);
+    });
+    H.answerOutcomes = [null, 'network', 'network', 'network'];
+    expect(await run(flushPendingAnswers('u1'))).toBe(false);
+    vi.restoreAllMocks();
+
+    // Next load of the app
+    H.answerOutcomes = [];
+    const reloaded = await openTab();
+    expect(await run(reloaded.flushPendingAnswers('u1'))).toBe(true);
+    expect(serverQuestionIds()).toEqual([1, 2]);
+    expect(elo()).toEqual([1, 2]);
+    expect(reloaded.readPendingAnswers('u1')).toEqual([]);
   });
 });
