@@ -1,6 +1,7 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { CATEGORY_LABELS, Category } from '@/lib/types';
 import { Clock, Trophy, BookOpen } from 'lucide-react';
+import { latestEntry } from '@/lib/examHistory';
 
 interface ExamHistoryEntry {
   date: string;
@@ -32,7 +33,7 @@ interface RecentActivityProps {
 export default function RecentActivity({ examHistory, lessons, progress }: RecentActivityProps) {
   const { language } = useLanguage();
 
-  const lastExam = examHistory.length > 0 ? examHistory[examHistory.length - 1] : null;
+  const lastExam = latestEntry(examHistory);
 
   // Find last completed lesson
   const completedProgress = progress.filter(p => p.status === 'completed');

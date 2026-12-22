@@ -2,6 +2,7 @@ import { Play, RotateCcw, AlertTriangle, CheckSquare, BookOpen, type LucideIcon 
 import { useParcours } from '@/hooks/useParcours';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { DashboardStats } from '@/hooks/useDashboardStats';
+import { latestEntry } from '@/lib/examHistory';
 
 export interface NextAction {
   id: 'fresh' | 'errors' | 'revenge' | 'weak' | 'lesson' | 'exam';
@@ -46,7 +47,8 @@ export function useNextAction(stats: DashboardStats): NextAction {
     };
   }
 
-  if (stats.examHistory.length > 0 && !stats.examHistory[0].passed) {
+  const lastExam = latestEntry(stats.examHistory);
+  if (lastExam && !lastExam.passed) {
     return {
       id: 'revenge',
       title: t('next.revenge.title'),

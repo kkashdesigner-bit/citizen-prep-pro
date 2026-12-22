@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
-import { countMockExamsOn } from '@/lib/examHistory';
+import { countMockExamsOn, sortOldestFirst } from '@/lib/examHistory';
 import { dailyStreak } from '@/lib/streak';
 
 /* ──────────────────────────────────────────────
@@ -172,7 +172,7 @@ function buildRecentActivity(examHistory: ExamHistoryEntry[], answers: UserAnswe
     const items: ActivityItem[] = [];
 
     // Exams
-    for (const exam of examHistory.slice(-10).reverse()) {
+    for (const exam of sortOldestFirst(examHistory).slice(-10).reverse()) {
         const date = exam.date?.split('T')[0] || '';
         const today = new Date().toISOString().split('T')[0];
         const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];

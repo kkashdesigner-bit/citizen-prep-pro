@@ -9,6 +9,7 @@ import PassProbabilityRing from '@/components/PassProbabilityRing';
 import AnimatedSection from '@/components/AnimatedSection';
 import { useScrollAnimation } from '@/hooks/useScrollAnimation';
 import { TrendingUp, Target, BarChart3, UserPlus } from 'lucide-react';
+import { sortOldestFirst } from '@/lib/examHistory';
 
 interface ExamHistoryEntry {
   score: number;
@@ -60,7 +61,7 @@ export default function LandingPassProbability() {
         ).size;
         const totalQ = countResult.count || 0;
 
-        const last5 = history.slice(-5);
+        const last5 = sortOldestFirst(history).slice(-5);
         const prob =
           last5.length > 0
             ? Math.round(

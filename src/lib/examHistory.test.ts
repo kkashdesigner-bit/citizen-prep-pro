@@ -41,7 +41,7 @@ vi.mock('@/integrations/supabase/client', () => {
 
 import {
   saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey, summarizeExamHistory,
-  isMockExamEntry, countMockExamsOn,
+  isMockExamEntry, countMockExamsOn, sortOldestFirst, latestEntry,
 } from '@/lib/examHistory';
 
 const entry = (id: string, score = 30) => ({ id, date: '2026-12-01T10:00:00.000Z', score, totalQuestions: 40, passed: false });
@@ -239,5 +239,35 @@ describe('daily mock exam count', () => {
     expect(countMockExamsOn(history as any, today)).toBe(0);
     expect(countMockExamsOn([...history, at(today, { mode: 'exam' })] as any, today)).toBe(1);
     expect(countMockExamsOn(null, today)).toBe(0);
+  });
+});
+
+describe('history order', () => {
+  const e = (date: any, score: number, extra: Record<string, unknown> = {}) =>
+    ({ date, score, totalQuestions: 40, passed: score >= 32, ...extra });
+
+  it('sorts by date, oldest first, whatever the stored order', () => {
+    const h = [e('2026-12-20T09:00:00Z', 36), e('2026-11-01T09:00:00Z', 20), e('2026-12-01T09:00:00Z', 28)];
+    expect(sortOldestFirst(h).map((x) => x.score)).toEqual([20, 28, 36]);
+    expect(h.map((x) => x.score)).toEqual([36, 20, 28]); // input left as is
+  });
+
+  it('entries without a usable date keep their stored order, before the dated ones', () => {
+    const h = [e(undefined, 1), e('2026-12-01T09:00:00Z', 10), e('x', 2), e('2026-11-01T09:00:00Z', 5)];
+    expect(sortOldestFirst(h).map((x) => x.score)).toEqual([1, 2, 5, 10]);
+    expect(latestEntry([e(undefined, 1), e(undefined, 2)])!.score).toBe(2);
+  });
+
+  it('latestEntry returns the newest entry, optionally among matching ones', () => {
+    const h = [e('2026-12-20T09:00:00Z', 36), e('2026-12-21T09:00:00Z', 8, { mode: 'training' }), e('2026-11-01T09:00:00Z', 20)];
+    expect(latestEntry(h)!.score).toBe(8);
+    expect(latestEntry(h, isMockExamEntry)!.score).toBe(36);
+    expect(latestEntry([])).toBeNull();
+    expect(latestEntry(null)).toBeNull();
+  });
+
+  it('the progress chart lists the recent scores by date', () => {
+    const s = summarizeExamHistory([e('2026-12-20T09:00:00Z', 36), e('2026-11-01T09:00:00Z', 20)] as any);
+    expect(s.recentScores.map((x) => x.score)).toEqual([50, 90]);
   });
 });

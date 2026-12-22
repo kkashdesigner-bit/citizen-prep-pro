@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useSubscription } from '@/hooks/useSubscription';
 import { CATEGORY_LABELS, Category } from '@/lib/types';
+import { sortOldestFirst } from '@/lib/examHistory';
 import { AlertTriangle, ArrowRight, Target, Lock } from 'lucide-react';
 import SubscriptionGate from '@/components/SubscriptionGate';
 
@@ -51,8 +52,9 @@ export default function FocusCard({ examHistory }: FocusCardProps) {
   // Detect recent performance drop
   let recentDrop = false;
   if (examHistory.length >= 4) {
-    const recent = examHistory.slice(-3);
-    const older = examHistory.slice(0, -3);
+    const byDate = sortOldestFirst(examHistory);
+    const recent = byDate.slice(-3);
+    const older = byDate.slice(0, -3);
     const recentAvg = recent.reduce((s, e) => s + e.score / e.totalQuestions, 0) / recent.length;
     const olderAvg = older.reduce((s, e) => s + e.score / e.totalQuestions, 0) / older.length;
     if (recentAvg < olderAvg - 0.05) recentDrop = true;

@@ -21,6 +21,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Target, X, Check, Sparkles, ChevronRight } from 'lucide-react';
 import type { GoalType } from '@/hooks/useUserProfile';
+import { sortOldestFirst } from '@/lib/examHistory';
 
 export default function LearningDashboard() {
   const { tier, isPremium, isStandardOrAbove, isLifetime, loading: tierLoading } = useSubscription();
@@ -38,9 +39,9 @@ export default function LearningDashboard() {
   const [promoDismissed, setPromoDismissed] = useState(() => sessionStorage.getItem('level_promo_dismissed') === 'true');
   const currentGoal = userProfile?.goal_type;
   const isCspOrCr = currentGoal === 'csp' || currentGoal === 'carte_resident';
-  const mockExams = [...(stats.examHistory || [])]
+  const mockExams = sortOldestFirst(stats.examHistory)
     .filter(e => e.mode === 'exam')
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    .reverse();
   const hasThreeExamPassingStreak = mockExams.length >= 3 && mockExams.slice(0, 3).every(e =>
     e.passed || (e.score / (e.totalQuestions || 40)) >= 0.8
   );

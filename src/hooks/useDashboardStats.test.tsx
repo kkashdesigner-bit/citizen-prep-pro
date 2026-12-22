@@ -73,3 +73,12 @@ describe('useDashboardStats: streak', () => {
     expect(s.streak).toBe(3);
   });
 });
+
+describe('useDashboardStats: recent activity', () => {
+  it('lists the newest exams first whatever the stored order', async () => {
+    const older = Array.from({ length: 10 }, (_, i) => entry(`2026-11-${String(10 + i).padStart(2, '0')}T09:00:00Z`, { score: i }));
+    const s = await stats([entry('2026-12-20T09:00:00Z', { score: 36 }), ...older, entry('2026-12-10T09:00:00Z', { score: 28 })]);
+    const exams = s.recentActivity.filter((a) => a.type === 'exam');
+    expect(exams.slice(0, 3).map((a) => a.detail.split('/')[0])).toEqual(['36', '28', '9']);
+  });
+});

@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { FileText, Clock, Target, Play, CheckCircle2, XCircle } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { ExamHistoryEntry } from '@/hooks/useDashboardStats';
+import { latestEntry, isMockExamEntry } from '@/lib/examHistory';
 
 interface MockExamBannerProps {
   examHistory: ExamHistoryEntry[];
@@ -13,7 +14,7 @@ export default function MockExamBanner({ examHistory, onStart }: MockExamBannerP
   const { t } = useLanguage();
   const reduced = useReducedMotion();
 
-  const lastExam = examHistory.find(e => e.mode === 'exam' || (!e.category && !e.classId));
+  const lastExam = latestEntry(examHistory, (e) => isMockExamEntry(e));
   const lastPct = lastExam ? Math.round((lastExam.score / (lastExam.totalQuestions || 40)) * 100) : null;
 
   return (

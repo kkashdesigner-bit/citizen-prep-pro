@@ -154,7 +154,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
  * (with `category`) counts its whole score for that theme.
  */
 export function summarizeExamHistory(history: ExamHistoryEntry[] | null | undefined): ExamHistorySummary {
-  const entries = (Array.isArray(history) ? history : []).filter(
+  const entries = sortOldestFirst(history).filter(
     (e): e is ExamHistoryEntry => !!e && typeof e === 'object',
   );
 
@@ -236,4 +236,35 @@ export function countMockExamsOn(history: Partial<HistoryLike>[] | null | undefi
 /** Number of history entries of any kind taken on `day` (see allowanceDay). */
 export function countEntriesOn(history: Partial<HistoryLike>[] | null | undefined, day: string = allowanceDay()): number {
   return (Array.isArray(history) ? history : []).filter((e) => onDay(e, day)).length;
+}
+
+const timeOf = (e: unknown): number | null => {
+  const date = e && typeof e === 'object' ? (e as { date?: unknown }).date : undefined;
+  if (typeof date !== 'string' || !date) return null;
+  const t = new Date(date).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+/**
+ * History entries ordered by date, oldest first. Entries without a usable date
+ * come first, in their stored order; equal dates keep their stored order.
+ * Does not change the given array.
+ */
+export function sortOldestFirst<T>(history: readonly T[] | null | undefined): T[] {
+  return (Array.isArray(history) ? history : [])
+    .map((entry, index) => ({ entry, index, time: timeOf(entry) }))
+    .sort((a, b) => {
+      if (a.time === null || b.time === null) {
+        if (a.time !== b.time) return a.time === null ? -1 : 1;
+        return a.index - b.index;
+      }
+      return a.time - b.time || a.index - b.index;
+    })
+    .map((x) => x.entry);
+}
+
+/** The newest entry by date (optionally among those matching `filter`), or null. */
+export function latestEntry<T>(history: readonly T[] | null | undefined, filter?: (e: T) => boolean): T | null {
+  const sorted = sortOldestFirst(history).filter((e) => !!e && (!filter || filter(e)));
+  return sorted.length > 0 ? sorted[sorted.length - 1] : null;
 }
