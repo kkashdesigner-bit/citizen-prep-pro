@@ -7,6 +7,7 @@ interface Translations {
 
 const translations: Record<Language, Translations> = {
   fr: {
+    'quiz.resultSaveFailed': "Votre résultat n'a pas pu être enregistré pour le moment. Il est conservé sur cet appareil et sera enregistré automatiquement plus tard.",
     'dashboard.greeting.morning': "Bonjour",
     'dashboard.greeting.evening': "Bonsoir",
     'dashboard.greeting.student': "Étudiant",
@@ -709,6 +710,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} ami{s} inscrit{s} via votre lien",
   },
   en: {
+    'quiz.resultSaveFailed': "Your result couldn't be saved right now. It's kept on this device and will be saved automatically later.",
     'dashboard.greeting.morning': "Good morning",
     'dashboard.greeting.evening': "Good evening",
     'dashboard.greeting.student': "Student",
@@ -1405,6 +1407,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} friend{s} signed up via your link",
   },
   ar: {
+    'quiz.resultSaveFailed': "تعذّر حفظ نتيجتك حاليًا. تم الاحتفاظ بها على هذا الجهاز وسيتم حفظها تلقائيًا لاحقًا.",
     'dashboard.greeting.morning': "صباح الخير",
     'dashboard.greeting.evening': "مساء الخير",
     'dashboard.greeting.student': "طالب",
@@ -2101,6 +2104,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} من الأصدقاء سجلوا عبر الرابط الخاص بك",
   },
   es: {
+    'quiz.resultSaveFailed': "No se ha podido guardar tu resultado por ahora. Se conserva en este dispositivo y se guardará automáticamente más tarde.",
     'dashboard.greeting.morning': "Buenos días",
     'dashboard.greeting.evening': "Buenas noches",
     'dashboard.greeting.student': "Estudiante",
@@ -2797,6 +2801,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registrado{s} a través de tu enlace",
   },
   pt: {
+    'quiz.resultSaveFailed': "Não foi possível guardar o seu resultado de momento. Fica guardado neste dispositivo e será gravado automaticamente mais tarde.",
     'dashboard.greeting.morning': "Bom dia",
     'dashboard.greeting.evening': "Boa noite",
     'dashboard.greeting.student': "Estudante",
@@ -3493,6 +3498,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "{count} amigo{s} registado{s} através do seu link",
   },
   zh: {
+    'quiz.resultSaveFailed': "暂时无法保存您的成绩。成绩已保留在此设备上，稍后会自动保存。",
     'dashboard.greeting.morning': "早上好",
     'dashboard.greeting.evening': "晚上好",
     'dashboard.greeting.student': "学员",
@@ -4189,6 +4195,7 @@ const translations: Record<Language, Translations> = {
     'referral.count': "已有 {count} 位朋友通过您的链接注册",
   },
   tr: {
+    'quiz.resultSaveFailed': "Sonucunuz şu anda kaydedilemedi. Bu cihazda saklanıyor ve daha sonra otomatik olarak kaydedilecek.",
     'dashboard.greeting.morning': "Günaydın",
     'dashboard.greeting.evening': "İyi akşamlar",
     'dashboard.greeting.student': "Öğrenci",

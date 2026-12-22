@@ -9,6 +9,12 @@ const H = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   log: [] as { table: string; m: string; args: any[] }[],
   updates: [] as any[],
+  inserts: [] as any[],
+  rpcs: [] as any[],
+  historyReads: 0,
+  historyResponder: null as null | ((n: number) => any),
+  updateError: null as null | ((payload: any) => any),
+  toasts: [] as string[],
 }));
 
 const CATS = [
@@ -29,12 +35,22 @@ function q(id: number, cat: string) {
 let fetchRound = 0;
 function resolve(table: string, calls: [string, any[]][]) {
   const has = (m: string) => calls.find((c) => c[0] === m);
-  if (has('insert')) return { error: null };
-  if (has('update')) { H.updates.push({ table, payload: has('update')![1][0] }); return { error: null }; }
+  if (has('insert')) { H.inserts.push({ table, row: has('insert')![1][0] }); return { error: null }; }
+  if (has('update')) {
+    const payload = has('update')![1][0];
+    const error = H.updateError?.(payload) ?? null;
+    if (error) return { error };
+    H.updates.push({ table, payload });
+    return { error: null };
+  }
   if (has('upsert')) return { error: null };
   if (table === 'profiles') {
     const sel = String(has('select')?.[1][0] ?? '');
-    if (sel === 'exam_history') return { data: { exam_history: [] }, error: null };
+    if (sel === 'exam_history') {
+      H.historyReads++;
+      if (H.historyResponder) return H.historyResponder(H.historyReads);
+      return { data: { exam_history: [] }, error: null };
+    }
     if (sel === 'preferred_language') return { data: { preferred_language: 'fr' }, error: null };
     return { data: null, error: null };
   }
@@ -66,7 +82,7 @@ vi.mock('@/integrations/supabase/client', () => {
   return {
     supabase: {
       from: (t: string) => mk(t),
-      rpc: () => Promise.resolve({ error: null }),
+      rpc: (...a: any[]) => { H.rpcs.push(a); return Promise.resolve({ error: null }); },
       functions: { invoke: async () => ({ error: null }) },
     },
   };
@@ -94,6 +110,7 @@ vi.mock('@/components/Logo', () => ({ default: () => null }));
 vi.mock('@/components/SubscriptionGate', () => ({ default: () => null }));
 vi.mock('@/lib/sounds', () => ({ playCorrectSound: () => {}, playIncorrectSound: () => {} }));
 vi.mock('@/components/TranslateButton', () => ({ default: () => null }));
+vi.mock('sonner', () => ({ toast: { error: (m: string) => { H.toasts.push(m); }, success: () => {} } }));
 
 import Quiz from '@/pages/Quiz';
 import { useQuiz } from '@/hooks/useQuiz';
@@ -123,7 +140,8 @@ const questionQueries = () => H.log.filter((l) => l.table === 'questions' && l.m
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   H.auth = { user: { id: 'u1' }, loading: false };
-  H.log = []; H.updates = [];
+  H.log = []; H.updates = []; H.inserts = []; H.rpcs = [];
+  H.historyReads = 0; H.historyResponder = null; H.updateError = null; H.toasts = [];
   fetchRound = 0;
   resultsMounts = 0;
   localStorage.clear(); sessionStorage.clear();
@@ -315,5 +333,61 @@ describe('Quiz exam: 45-minute limit', () => {
     await flush(50);
     expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
     expect(sessionStorage.getItem(EXAM_KEY)).toBeNull();
+  });
+});
+
+const finishExam = async () => {
+  await act(() => { fireEvent.click(screen.getAllByText('quiz.finishExam')[0]); });
+};
+const historyPayloads = () => H.updates.filter((u) => u.table === 'profiles' && u.payload.exam_history).map((u) => u.payload.exam_history);
+const OLD = Array.from({ length: 5 }, (_, i) => ({ date: `2026-01-0${i + 1}T10:00:00.000Z`, score: 30, totalQuestions: 40, passed: false }));
+const PENDING_KEY = 'gocivique_pending_exam_results:u1';
+
+describe('Quiz exam: saving the result', () => {
+  it('does not overwrite the history when reading it fails', async () => {
+    // First read (daily count) works; every read at the end of the exam fails
+    H.historyResponder = (n) => (n === 1
+      ? { data: { exam_history: OLD }, error: null }
+      : { data: null, error: { message: 'Failed to fetch' } });
+    renderQuiz();
+    await flush(50);
+    await finishExam();
+    await flush(30_000);
+    expect(historyPayloads()).toEqual([]);
+    expect(H.toasts).toEqual(['quiz.resultSaveFailed']);
+    const kept = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+    expect(kept).toHaveLength(1);
+    expect(kept[0].id).toBe(storedResult().id);
+  });
+
+  it('retries a failed save and appends to the existing history', async () => {
+    H.historyResponder = () => ({ data: { exam_history: OLD }, error: null });
+    let failures = 1;
+    H.updateError = (p) => (p.exam_history && failures-- > 0 ? { message: 'timeout' } : null);
+    renderQuiz();
+    await flush(50);
+    await finishExam();
+    await flush(30_000);
+    const writes = historyPayloads();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].slice(0, 5)).toEqual(OLD);
+    expect(writes[0]).toHaveLength(6);
+    expect(writes[0][5].id).toBe(storedResult().id);
+    expect(H.toasts).toEqual([]);
+    expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('saves a result kept from an earlier failed save with the next exam, once', async () => {
+    const earlier = { id: 'earlier-1', date: '2026-02-01T10:00:00.000Z', score: 25, totalQuestions: 40, passed: false };
+    localStorage.setItem(PENDING_KEY, JSON.stringify([earlier]));
+    H.historyResponder = () => ({ data: { exam_history: OLD }, error: null });
+    renderQuiz();
+    await flush(50);
+    await finishExam();
+    await flush(30_000);
+    const writes = historyPayloads();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].map((e: any) => e.id)).toEqual([...OLD.map(() => undefined), 'earlier-1', storedResult().id]);
+    expect(localStorage.getItem(PENDING_KEY)).toBeNull();
   });
 });

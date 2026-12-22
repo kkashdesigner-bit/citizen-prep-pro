@@ -19,6 +19,8 @@ import {
   secondsLeft,
   writeExamSession,
 } from '@/lib/examSession';
+import { saveExamResult } from '@/lib/examHistory';
+import { toast } from 'sonner';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
@@ -458,7 +460,7 @@ export default function Quiz() {
     });
 
     const resultPayload = {
-      id: crypto.randomUUID?.() || String(Date.now()),
+      id: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       date: new Date().toISOString(),
       score,
       totalQuestions: questions.length,
@@ -492,28 +494,21 @@ export default function Quiz() {
     sessionStorage.setItem('quizQuestionIds', JSON.stringify(questions.map(q => q.id)));
     sessionStorage.setItem('quizMode', rawMode);
 
-    // Persist exam result to profiles.exam_history for dashboard stats
+    // Persist exam result to profiles.exam_history for dashboard stats. A result that
+    // cannot be saved stays on this device and is saved later (same id, never twice).
     if (user) {
-      (async () => {
-        try {
-          const { data: profileData } = await supabase.from('profiles').select('exam_history').eq('id', user.id).maybeSingle();
-          const existingHistory: any[] = Array.isArray(profileData?.exam_history) ? profileData.exam_history : [];
-          const newEntry = {
-            date: new Date().toISOString(),
-            score,
-            totalQuestions: questions.length,
-            passed: score / questions.length >= 0.8,
-            category: categoryParam || undefined,
-            mode: rawMode,
-            classId: classIdParam || undefined,
-          };
-          await supabase.from('profiles').update({
-            exam_history: [...existingHistory, newEntry],
-          }).eq('id', user.id);
-        } catch (e) {
-          console.error(e);
-        }
-      })();
+      saveExamResult(user.id, {
+        id: resultPayload.id,
+        date: resultPayload.date,
+        score,
+        totalQuestions: questions.length,
+        passed: score / questions.length >= 0.8,
+        category: categoryParam || undefined,
+        mode: rawMode,
+        classId: classIdParam || undefined,
+      }).then((saved) => {
+        if (!saved) toast.error(t('quiz.resultSaveFailed'));
+      });
     }
 
     // If this is a parcours class quiz, update class progress and store classId
@@ -538,7 +533,7 @@ export default function Quiz() {
     }
     // Navigate to the results page
     navigate('/results');
-  }, [answers, questions, startTime, isTimed, deadline, classIdParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate]);
+  }, [answers, questions, startTime, isTimed, deadline, classIdParam, categoryParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate, t]);
 
   // Time is up: submit the answers given so far through the normal finish path
   useEffect(() => {

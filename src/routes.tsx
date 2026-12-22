@@ -4,6 +4,7 @@ import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QuizGuard, ResultsGuard } from "@/components/DemoAccessGuards";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import SingleSessionGuard from "@/components/SingleSessionGuard";
+import PendingExamResultsSync from "@/components/PendingExamResultsSync";
 
 import { HelmetProvider } from "react-helmet-async";
 import { Toaster } from "@/components/ui/toaster";
@@ -66,6 +67,7 @@ function Root() {
                 <Toaster />
                 <Sonner />
                 <SingleSessionGuard />
+                <PendingExamResultsSync />
                 <Suspense fallback={null}>
                   <Outlet />
                 </Suspense>

@@ -1,0 +1,151 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const H = vi.hoisted(() => ({
+  history: [] as any[] | null,
+  // Responses for the next reads / writes; when empty, reads return `history` and writes succeed.
+  readErrors: [] as (string | null)[],
+  writeErrors: [] as (string | null)[],
+  writes: [] as any[][],
+  reads: 0,
+}));
+
+vi.mock('@/integrations/supabase/client', () => {
+  const mk = () => {
+    const calls: [string, any[]][] = [];
+    const b: any = {};
+    ['select', 'eq', 'update', 'maybeSingle'].forEach((m) => {
+      b[m] = (...args: any[]) => { calls.push([m, args]); return b; };
+    });
+    b.then = (res: any, rej: any) => {
+      const upd = calls.find((c) => c[0] === 'update');
+      let out: any;
+      if (upd) {
+        const err = H.writeErrors.shift() ?? null;
+        if (err) out = { error: { message: err } };
+        else {
+          H.writes.push(upd[1][0].exam_history);
+          H.history = upd[1][0].exam_history;
+          out = { error: null };
+        }
+      } else {
+        H.reads++;
+        const err = H.readErrors.shift() ?? null;
+        out = err ? { data: null, error: { message: err } } : { data: { exam_history: H.history }, error: null };
+      }
+      return Promise.resolve(out).then(res, rej);
+    };
+    return b;
+  };
+  return { supabase: { from: () => mk() } };
+});
+
+import { saveExamResult, flushPendingExamResults, readPendingResults, pendingResultsKey } from '@/lib/examHistory';
+
+const entry = (id: string, score = 30) => ({ id, date: '2026-12-01T10:00:00.000Z', score, totalQuestions: 40, passed: false });
+const old = [
+  { date: '2026-11-01T10:00:00.000Z', score: 20, totalQuestions: 40, passed: false },
+  { date: '2026-11-02T10:00:00.000Z', score: 33, totalQuestions: 40, passed: true },
+];
+const run = async <T,>(p: Promise<T>) => { await vi.runAllTimersAsync(); return p; };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  H.history = [...old]; H.readErrors = []; H.writeErrors = []; H.writes = []; H.reads = 0;
+  localStorage.clear();
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe('saving an exam result to the history', () => {
+  it('appends the result to the existing history', async () => {
+    expect(await run(saveExamResult('u1', entry('e1')))).toBe(true);
+    expect(H.writes).toHaveLength(1);
+    expect(H.writes[0]).toEqual([...old, entry('e1')]);
+    expect(readPendingResults('u1')).toEqual([]);
+  });
+
+  it('never writes after a failed read, and keeps the result for later', async () => {
+    H.readErrors = ['Failed to fetch', 'Failed to fetch', 'Failed to fetch', 'Failed to fetch'];
+    expect(await run(saveExamResult('u1', entry('e1')))).toBe(false);
+    expect(H.writes).toHaveLength(0);
+    expect(H.history).toEqual(old);
+    expect(readPendingResults('u1')).toEqual([entry('e1')]);
+    expect(localStorage.getItem(pendingResultsKey('u1'))).not.toBeNull();
+    expect(readPendingResults('u2')).toEqual([]);
+  });
+
+  it('retries a failed read and saves on a later attempt', async () => {
+    H.readErrors = ['Failed to fetch'];
+    expect(await run(saveExamResult('u1', entry('e1')))).toBe(true);
+    expect(H.reads).toBe(2);
+    expect(H.writes).toEqual([[...old, entry('e1')]]);
+  });
+
+  it('retries a failed write and does not report success until it is saved', async () => {
+    H.writeErrors = ['timeout', 'timeout'];
+    expect(await run(saveExamResult('u1', entry('e1')))).toBe(true);
+    expect(H.writes).toEqual([[...old, entry('e1')]]);
+    expect(readPendingResults('u1')).toEqual([]);
+  });
+
+  it('waits longer between each attempt', async () => {
+    H.readErrors = ['x', 'x', 'x'];
+    const p = saveExamResult('u1', entry('e1'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(H.reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(H.reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(H.reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(H.reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(H.reads).toBe(3);
+    expect(await run(p)).toBe(false);
+  });
+
+  it('saves a kept result on the next load, once', async () => {
+    H.readErrors = ['x', 'x', 'x'];
+    await run(saveExamResult('u1', entry('e1')));
+    expect(readPendingResults('u1')).toHaveLength(1);
+
+    expect(await run(flushPendingExamResults('u1'))).toBe(true);
+    expect(H.writes).toEqual([[...old, entry('e1')]]);
+    expect(readPendingResults('u1')).toEqual([]);
+    // Nothing left to do: no further write
+    await run(flushPendingExamResults('u1'));
+    expect(H.writes).toHaveLength(1);
+  });
+
+  it('saves a kept result together with the next one, in order', async () => {
+    H.readErrors = ['x', 'x', 'x'];
+    await run(saveExamResult('u1', entry('e1')));
+    expect(await run(saveExamResult('u1', entry('e2', 35)))).toBe(true);
+    expect(H.writes).toEqual([[...old, entry('e1'), entry('e2', 35)]]);
+  });
+
+  it('does not add a result whose id is already in the history', async () => {
+    // Saved on the server, but the tab closed before the local copy was cleared
+    H.history = [...old, entry('e1')];
+    localStorage.setItem(pendingResultsKey('u1'), JSON.stringify([entry('e1')]));
+    expect(await run(flushPendingExamResults('u1'))).toBe(true);
+    expect(H.writes).toHaveLength(0);
+    expect(H.history).toEqual([...old, entry('e1')]);
+    expect(readPendingResults('u1')).toEqual([]);
+  });
+
+  it('does not save the same result twice when two saves overlap in one tab', async () => {
+    H.readErrors = ['x', 'x', 'x'];
+    await run(saveExamResult('u1', entry('e1')));
+    const a = flushPendingExamResults('u1');
+    const b = flushPendingExamResults('u1');
+    await run(Promise.all([a, b]));
+    expect(H.history).toEqual([...old, entry('e1')]);
+  });
+
+  it('ignores an unreadable local copy', async () => {
+    localStorage.setItem(pendingResultsKey('u1'), '{not json');
+    expect(readPendingResults('u1')).toEqual([]);
+    expect(await run(saveExamResult('u1', entry('e1')))).toBe(true);
+    expect(H.writes).toEqual([[...old, entry('e1')]]);
+  });
+});
