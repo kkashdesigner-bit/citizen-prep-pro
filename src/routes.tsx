@@ -95,6 +95,8 @@ export const routes = [
       { path: "quiz", element: <QuizGuard><Quiz /></QuizGuard> },
       { path: "results", element: <ResultsGuard><Results /></ResultsGuard> },
       { path: "success", element: <SubscriptionSuccess /> },
+      // Stripe Checkout returns here (create-checkout-session success_url).
+      { path: "subscription-success", element: <SubscriptionSuccess /> },
       { path: "dashboard", element: <Navigate to="/learn" replace /> },
       { path: "about", element: <About /> },
       { path: "parcours", element: <ProtectedRoute><ParcoursPage /></ProtectedRoute> },
