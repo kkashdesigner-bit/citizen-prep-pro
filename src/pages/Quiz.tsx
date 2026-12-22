@@ -11,6 +11,14 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { supabase } from '@/integrations/supabase/client';
 import { ExamLevel, Question, getCorrectAnswerText, getQuestionOptions } from '@/lib/types';
 import { useParcours } from '@/hooks/useParcours';
+import {
+  EXAM_DURATION_S,
+  StoredExamSession,
+  clearExamSession,
+  readExamSession,
+  secondsLeft,
+  writeExamSession,
+} from '@/lib/examSession';
 
 import QuizQuestion from '@/components/QuizQuestion';
 import ExamNavigator from '@/components/ExamNavigator';
@@ -33,7 +41,6 @@ export interface QuizError {
   explanation: string;
 }
 
-const QUIZ_TIME = 45 * 60;
 
 export default function Quiz() {
   const [searchParams] = useSearchParams();
@@ -163,11 +170,25 @@ export default function Quiz() {
     adaptive: adaptiveParam,
   });
 
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [flagged, setFlagged] = useState<Set<number>>(new Set());
-  const [timeRemaining, setTimeRemaining] = useState(QUIZ_TIME);
+  // Only the full exam is timed (45 min); mini-tests, demo, study, training and
+  // revision run without a clock.
+  const isTimed = effectiveMode === 'exam' && !isMiniQuiz;
+  const examStorageIdentity = searchParams.toString();
+  // A timed exam interrupted by a reload of this tab resumes with the same questions,
+  // answers and deadline, so reloading never grants extra time.
+  const [resumed, setResumed] = useState<StoredExamSession | null>(
+    () => (isTimed ? readExamSession(examStorageIdentity) : null),
+  );
+
+  const [currentIndex, setCurrentIndex] = useState(() => resumed?.index ?? 0);
+  const [answers, setAnswers] = useState<Record<number, string>>(() => resumed?.answers ?? {});
+  const [flagged, setFlagged] = useState<Set<number>>(() => new Set(resumed?.flagged ?? []));
+  // Timed exams end at a fixed wall-clock deadline; the remaining time is derived
+  // from it, so it stays right after a background tab or a sleeping phone.
+  const [deadline, setDeadline] = useState<number | null>(() => resumed?.deadline ?? null);
+  const [now, setNow] = useState(() => Date.now());
   const [startTime, setStartTime] = useState(Date.now());
+  const finishedRef = useRef(false);
   // Auto-advance: selecting an answer moves to the next question (exam mode only).
   // Persisted preference; toggleable from the bottom bar (mobile) and hint row (desktop).
   const [autoAdvance, setAutoAdvance] = useState(() => localStorage.getItem('exam_auto_advance') !== 'off');
@@ -183,8 +204,10 @@ export default function Quiz() {
   // this quiz until its parameters change or the user restarts it (retryKey). A later
   // refetch from useQuiz must not swap the questions under an attempt in progress.
   const quizIdentity = `${searchParams.toString()}|${retryKey}`;
-  const startedSetRef = useRef<{ identity: string; questions: Question[] } | null>(null);
-  const hasProgress = Object.keys(answers).length > 0 || flagged.size > 0;
+  const startedSetRef = useRef<{ identity: string; questions: Question[] } | null>(
+    resumed ? { identity: quizIdentity, questions: resumed.questions } : null,
+  );
+  const hasProgress = resumed !== null || Object.keys(answers).length > 0 || flagged.size > 0;
   const keepStartedSet = hasProgress
     && startedSetRef.current !== null
     && startedSetRef.current.identity === quizIdentity
@@ -208,7 +231,8 @@ export default function Quiz() {
       setAnswers({});
       setCurrentIndex(0);
       setFlagged(new Set());
-      setTimeRemaining(QUIZ_TIME);
+      setDeadline(null);
+      setResumed(null);
       setStartTime(Date.now());
     }
     prevQuestionSetKey.current = questionSetKey;
@@ -264,6 +288,7 @@ export default function Quiz() {
 
   const handleExitConfirm = () => {
     setShowExitWarning(false);
+    clearExamSession();
     if (pendingNavRef.current) {
       pendingNavRef.current();
       pendingNavRef.current = null;
@@ -272,21 +297,66 @@ export default function Quiz() {
     }
   };
 
-  // Timer for exam mode
+  // Start the clock once the questions are on screen (not while they load)
   useEffect(() => {
-    if (effectiveMode !== 'exam' || isMiniQuiz) return;
-    const interval = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveMode, isMiniQuiz]);
+    if (!isTimed || deadline !== null || loading || questions.length === 0) return;
+    const start = Date.now();
+    setNow(start);
+    setDeadline(start + EXAM_DURATION_S * 1000);
+  }, [isTimed, deadline, loading, questions.length]);
+
+  // Refresh the clock every second, and as soon as the page is visible again
+  useEffect(() => {
+    if (!isTimed || deadline === null) return;
+    const sync = () => setNow(Date.now());
+    sync();
+    const interval = setInterval(sync, 1000);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('focus', sync);
+    window.addEventListener('pageshow', sync);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('pageshow', sync);
+    };
+  }, [isTimed, deadline]);
+
+  const timeRemaining = isTimed && deadline !== null ? secondsLeft(deadline, now) : EXAM_DURATION_S;
+
+  // A stored exam only resumes for the account that started it
+  const currentUserId = user?.id ?? null;
+  const resumeBelongsToOther = resumed !== null && !authLoading && resumed.userId !== currentUserId;
+  useEffect(() => {
+    if (!resumeBelongsToOther) return;
+    clearExamSession();
+    startedSetRef.current = null;
+    setResumed(null);
+    setAnswers({});
+    setFlagged(new Set());
+    setCurrentIndex(0);
+    setDeadline(null);
+  }, [resumeBelongsToOther]);
+
+  // Keep the timed exam in sessionStorage so a reload of this tab resumes it
+  useEffect(() => {
+    if (!isTimed || deadline === null || authLoading || resumeBelongsToOther) return;
+    if (questions.length === 0 || finishedRef.current) return;
+    writeExamSession({
+      v: 1,
+      identity: examStorageIdentity,
+      userId: currentUserId,
+      questions,
+      answers,
+      flagged: [...flagged],
+      index: currentIndex,
+      deadline,
+    });
+  }, [isTimed, deadline, authLoading, resumeBelongsToOther, questions, answers, flagged, currentIndex, examStorageIdentity, currentUserId]);
+
+  // Leaving the quiz in the app (finish, exit, navigation) drops the stored exam.
+  // A reload does not run this cleanup, which is what lets it resume.
+  useEffect(() => () => clearExamSession(), []);
 
   const handleAnswer = (answer: string) => {
     const question = questions[currentIndex];
@@ -360,7 +430,13 @@ export default function Quiz() {
   });
 
   const handleFinish = useCallback(() => {
-    const timeSpent = Math.floor((Date.now() - startTime) / 1000);
+    // One submission per attempt (time-out and the finish button can coincide)
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    clearExamSession();
+    const timeSpent = isTimed && deadline !== null
+      ? Math.min(EXAM_DURATION_S, Math.max(0, Math.round((Date.now() - (deadline - EXAM_DURATION_S * 1000)) / 1000)))
+      : Math.floor((Date.now() - startTime) / 1000);
     const results = questions.map((q) => ({
       questionId: q.id,
       category: q.category,
@@ -462,7 +538,14 @@ export default function Quiz() {
     }
     // Navigate to the results page
     navigate('/results');
-  }, [answers, questions, startTime, classIdParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate]);
+  }, [answers, questions, startTime, isTimed, deadline, classIdParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate]);
+
+  // Time is up: submit the answers given so far through the normal finish path
+  useEffect(() => {
+    if (!isTimed || deadline === null || timeRemaining > 0) return;
+    if (loading || questions.length === 0 || authLoading || resumeBelongsToOther) return;
+    handleFinish();
+  }, [isTimed, deadline, timeRemaining, loading, questions.length, authLoading, resumeBelongsToOther, handleFinish]);
 
   const handleRetry = useCallback(() => {
     sessionStorage.removeItem('quizResults');
@@ -473,7 +556,10 @@ export default function Quiz() {
     setCurrentIndex(0);
     setAnswers({});
     setFlagged(new Set());
-    setTimeRemaining(QUIZ_TIME);
+    clearExamSession();
+    finishedRef.current = false;
+    setResumed(null);
+    setDeadline(null);
     setStartTime(Date.now());
     setRetryKey(prev => prev + 1);
   }, []);

@@ -99,12 +99,18 @@ import Quiz from '@/pages/Quiz';
 import { useQuiz } from '@/hooks/useQuiz';
 
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+let resultsMounts = 0;
+function ResultsStub() {
+  useEffect(() => { resultsMounts++; }, []);
+  return <div>RESULTS PAGE</div>;
+}
 function renderQuiz(url = '/quiz?mode=exam&limit=40') {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <Routes>
         <Route path="/quiz" element={<Quiz />} />
-        <Route path="/results" element={<div>RESULTS PAGE</div>} />
+        <Route path="/learn" element={<div>LEARN PAGE</div>} />
+        <Route path="/results" element={<ResultsStub />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -119,6 +125,7 @@ beforeEach(() => {
   H.auth = { user: { id: 'u1' }, loading: false };
   H.log = []; H.updates = [];
   fetchRound = 0;
+  resultsMounts = 0;
   localStorage.clear(); sessionStorage.clear();
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -167,5 +174,146 @@ describe('Quiz exam: auth refresh', () => {
     await act(async () => { H.auth = { user: { id: 'u1' }, loading: false }; H.listeners.forEach((f) => f()); });
     await flush(50);
     expect(result.current.questions.map((x) => x.id).join(',')).toBe(ids);
+  });
+});
+
+const MIN = 60 * 1000;
+const EXAM_KEY = 'examInProgress';
+const historyWrites = () => H.updates.filter((u) => u.table === 'profiles' && u.payload.exam_history).length;
+const storedResult = () => JSON.parse(sessionStorage.getItem('quizResults') || 'null');
+const firstQuestionText = () => screen.getAllByText(/^Q\d+$/)[0].textContent;
+const showTab = async () => {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+};
+
+describe('Quiz exam: 45-minute limit', () => {
+  it('submits automatically once when the time runs out', async () => {
+    renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    await flush(45 * MIN + 5000);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(resultsMounts).toBe(1);
+    expect(historyWrites()).toBe(1);
+    expect(storedResult().answeredCount).toBe(1);
+    expect(storedResult().timeSpent).toBeLessThanOrEqual(45 * 60);
+  });
+
+  it('shows the right remaining time after the tab was in the background', async () => {
+    renderQuiz();
+    await flush(50);
+    expect(timer()).toBe('45:00');
+    // Background tab / phone asleep: the clock moves on but no interval ticks run
+    vi.setSystemTime(Date.now() + 10 * MIN);
+    await showTab();
+    expect(timer()).toBe('35:00');
+  });
+
+  it('submits once when the deadline passed while the tab was in the background', async () => {
+    renderQuiz();
+    await flush(50);
+    vi.setSystemTime(Date.now() + 50 * MIN);
+    await showTab();
+    await showTab();
+    await flush(3000);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(resultsMounts).toBe(1);
+    expect(historyWrites()).toBe(1);
+    expect(storedResult().timeSpent).toBeLessThanOrEqual(45 * 60);
+  });
+
+  it('starts the countdown when the questions are shown, not on mount', async () => {
+    renderQuiz();
+    // Questions take a while to arrive
+    vi.setSystemTime(Date.now() + 2 * MIN);
+    await flush(50);
+    await showTab();
+    expect(timer()).toBe('45:00');
+  });
+
+  it('leaves untimed modes alone', async () => {
+    renderQuiz('/quiz?mode=training&category=Rights%20and%20duties');
+    await flush(50);
+    expect(screen.getAllByText('Répondu').length).toBeGreaterThan(0);
+    expect(timer()).toBeUndefined();
+    await flush(46 * MIN);
+    expect(screen.queryByText('RESULTS PAGE')).toBeNull();
+    expect(sessionStorage.getItem(EXAM_KEY)).toBeNull();
+  });
+
+  it('resumes the same exam with the same deadline after a reload in the same tab', async () => {
+    const first = renderQuiz();
+    await flush(50);
+    const q1 = firstQuestionText();
+    await key('1'); await flush(1000);
+    await key('2'); await flush(1000);
+    await key('f');
+    await flush(10 * MIN);
+    const before = timer();
+    // A reload does not run React cleanups: keep what was stored
+    const snapshot = sessionStorage.getItem(EXAM_KEY);
+    expect(snapshot).not.toBeNull();
+    first.unmount();
+    sessionStorage.setItem(EXAM_KEY, snapshot!);
+
+    renderQuiz();
+    await flush(50);
+    expect(answered()).toBe('02');
+    expect(timer()).toBe(before);
+    expect(screen.getAllByText('Marqué')[0].nextElementSibling!.textContent).toBe('01');
+    // Back on the question the user was on
+    expect(screen.getAllByText(/^Q\d+$/)[0].textContent).not.toBe(q1);
+    fireEvent.click(document.querySelectorAll('.grid-cols-5')[0].querySelectorAll('button')[0]);
+    await flush(500);
+    expect(firstQuestionText()).toBe(q1);
+  });
+
+  it('submits on reload when the stored deadline has passed', async () => {
+    const first = renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    const snapshot = sessionStorage.getItem(EXAM_KEY)!;
+    first.unmount();
+    sessionStorage.setItem(EXAM_KEY, snapshot);
+    vi.setSystemTime(Date.now() + 50 * MIN);
+
+    renderQuiz();
+    await flush(50);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(resultsMounts).toBe(1);
+    expect(storedResult().answeredCount).toBe(1);
+    expect(storedResult().timeSpent).toBeLessThanOrEqual(45 * 60);
+  });
+
+  it('does not resume an exam stored for another account', async () => {
+    const first = renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    const snapshot = sessionStorage.getItem(EXAM_KEY)!;
+    first.unmount();
+    sessionStorage.setItem(EXAM_KEY, snapshot);
+
+    H.auth = { user: { id: 'u2' }, loading: false };
+    renderQuiz();
+    await flush(50);
+    expect(answered()).toBe('00');
+    expect(timer()).toBe('45:00');
+  });
+
+  it('clears the stored exam when the exam ends or the user leaves', async () => {
+    const a = renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    expect(sessionStorage.getItem(EXAM_KEY)).not.toBeNull();
+    a.unmount();
+    expect(sessionStorage.getItem(EXAM_KEY)).toBeNull();
+
+    renderQuiz();
+    await flush(50);
+    await act(() => { fireEvent.click(screen.getAllByText('quiz.finishExam')[0]); });
+    await flush(50);
+    expect(screen.queryByText('RESULTS PAGE')).not.toBeNull();
+    expect(sessionStorage.getItem(EXAM_KEY)).toBeNull();
   });
 });
