@@ -646,23 +646,10 @@ export function useQuiz({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, subcategory, userId, authLoading, resolvedLevel, mode, isMiniQuiz, questionLimit, retryKey, classId, retakeIds?.join(','), freshOnly, hardMode, adaptive]);
 
-  /** Save a single answer to user_answers table and update SM-2 review schedule (skipped in demo mode) */
-  const saveAnswer = useCallback(
-    async (question: Question, selectedAnswer: string, timeSpentMs?: number) => {
-      if (!user || !shouldSaveAnswers) return;
-      const correctText = getCorrectAnswerText(question);
-      const isCorrect = selectedAnswer === correctText;
-
-      // Save to user_answers
-      await supabase.from('user_answers' as any).insert({
-        user_id: user.id,
-        question_id: question.id,
-        selected_answer: selectedAnswer,
-        is_correct: isCorrect,
-        category: question.category,
-      });
-
-      // Update Bayesian Elo ratings in real-time
+  /** Update the Elo ratings and the SM-2 review schedule after one answer */
+  const updateLearning = useCallback(
+    async (question: Question, isCorrect: boolean, timeSpentMs?: number) => {
+      if (!user) return;
       try {
         await supabase.rpc('update_elo_rating', {
           p_question_id: question.id,
@@ -672,51 +659,90 @@ export function useQuiz({
         console.error('Failed to update Elo ratings:', eloErr);
       }
 
-      // Update SM-2 spaced repetition schedule in question_reviews
-      if (typeof timeSpentMs === 'number') {
-        try {
-          const quality = getQualityFromResult(isCorrect, timeSpentMs);
+      if (typeof timeSpentMs !== 'number') return;
+      try {
+        const quality = getQualityFromResult(isCorrect, timeSpentMs);
 
-          // Fetch existing review card or create a new one
-          const { data: existing } = await supabase
-            .from('question_reviews' as any)
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('question_id', question.id)
-            .maybeSingle();
+        // Fetch existing review card or create a new one
+        const { data: existing } = await supabase
+          .from('question_reviews' as any)
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('question_id', question.id)
+          .maybeSingle();
 
-          const card: SRSCard = existing ? {
-            questionId: String(question.id),
-            repetitions: existing.repetitions ?? 0,
-            easeFactor: existing.ease_factor ?? 2.5,
-            intervalDays: existing.interval_days ?? 0,
-            nextReviewDate: new Date(existing.next_review_date ?? Date.now()),
-          } : {
-            questionId: String(question.id),
-            repetitions: 0,
-            easeFactor: 2.5,
-            intervalDays: 0,
-            nextReviewDate: new Date(),
-          };
+        const card: SRSCard = existing ? {
+          questionId: String(question.id),
+          repetitions: existing.repetitions ?? 0,
+          easeFactor: existing.ease_factor ?? 2.5,
+          intervalDays: existing.interval_days ?? 0,
+          nextReviewDate: new Date(existing.next_review_date ?? Date.now()),
+        } : {
+          questionId: String(question.id),
+          repetitions: 0,
+          easeFactor: 2.5,
+          intervalDays: 0,
+          nextReviewDate: new Date(),
+        };
 
-          const updated = calculateNextReview(card, quality);
+        const updated = calculateNextReview(card, quality);
 
-          await supabase.from('question_reviews' as any).upsert({
-            user_id: user.id,
-            question_id: question.id,
-            repetitions: updated.repetitions,
-            ease_factor: updated.easeFactor,
-            interval_days: updated.intervalDays,
-            next_review_date: updated.nextReviewDate.toISOString(),
-            last_quality: quality,
-            updated_at: new Date().toISOString(),
-          }, { onConflict: 'user_id,question_id' });
-        } catch (e) {
-          console.error('SM-2 update failed:', e);
-        }
+        await supabase.from('question_reviews' as any).upsert({
+          user_id: user.id,
+          question_id: question.id,
+          repetitions: updated.repetitions,
+          ease_factor: updated.easeFactor,
+          interval_days: updated.intervalDays,
+          next_review_date: updated.nextReviewDate.toISOString(),
+          last_quality: quality,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,question_id' });
+      } catch (e) {
+        console.error('SM-2 update failed:', e);
       }
     },
-    [user, shouldSaveAnswers],
+    [user],
+  );
+
+  /** Save a single answer to user_answers table and update SM-2 review schedule (skipped in demo mode) */
+  const saveAnswer = useCallback(
+    async (question: Question, selectedAnswer: string, timeSpentMs?: number) => {
+      if (!user || !shouldSaveAnswers) return;
+      const isCorrect = selectedAnswer === getCorrectAnswerText(question);
+
+      await supabase.from('user_answers' as any).insert({
+        user_id: user.id,
+        question_id: question.id,
+        selected_answer: selectedAnswer,
+        is_correct: isCorrect,
+        category: question.category,
+      });
+
+      await updateLearning(question, isCorrect, timeSpentMs);
+    },
+    [user, shouldSaveAnswers, updateLearning],
+  );
+
+  /** Save several answers at once (one user_answers write), then update ratings and reviews for each */
+  const saveAnswers = useCallback(
+    async (items: { question: Question; selectedAnswer: string; timeSpentMs?: number }[]) => {
+      if (!user || !shouldSaveAnswers || items.length === 0) return;
+      const graded = items.map((it) => ({ ...it, isCorrect: it.selectedAnswer === getCorrectAnswerText(it.question) }));
+
+      const { error } = await supabase.from('user_answers' as any).insert(graded.map((g) => ({
+        user_id: user.id,
+        question_id: g.question.id,
+        selected_answer: g.selectedAnswer,
+        is_correct: g.isCorrect,
+        category: g.question.category,
+      })));
+      if (error) console.error('Failed to save answers:', error);
+
+      for (const g of graded) {
+        await updateLearning(g.question, g.isCorrect, g.timeSpentMs);
+      }
+    },
+    [user, shouldSaveAnswers, updateLearning],
   );
 
   return {
@@ -724,6 +750,7 @@ export function useQuiz({
     loading,
     error,
     saveAnswer,
+    saveAnswers,
     isMiniQuiz: !!isMiniQuiz,
     mode,
     shouldSaveAnswers,

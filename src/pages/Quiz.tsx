@@ -157,7 +157,7 @@ export default function Quiz() {
     }
   }, []);
 
-  const { questions: fetchedQuestions, loading: fetchLoading, saveAnswer } = useQuiz({
+  const { questions: fetchedQuestions, loading: fetchLoading, saveAnswer, saveAnswers } = useQuiz({
     category: categoryParam || undefined,
     subcategory: subcategoryParam || undefined,
     level: levelParam,
@@ -360,6 +360,16 @@ export default function Quiz() {
   // A reload does not run this cleanup, which is what lets it resume.
   useEffect(() => () => clearExamSession(), []);
 
+  // Answers recorded (user_answers, Elo, review schedule) in this attempt. An exam
+  // records its final answers once, when it is submitted; the other modes record
+  // the first answer to each question, so changing it never counts twice.
+  const recordedRef = useRef<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
+  const attemptKey = `${quizIdentity}|${questionSetKey}`;
+  const recordedIds = () => {
+    if (recordedRef.current.key !== attemptKey) recordedRef.current = { key: attemptKey, ids: new Set() };
+    return recordedRef.current.ids;
+  };
+
   const handleAnswer = (answer: string) => {
     const question = questions[currentIndex];
     if (!question) return;
@@ -367,7 +377,13 @@ export default function Quiz() {
     const timeSpentMs = Date.now() - questionStartTime.current;
     questionTimes.current[question.id] = timeSpentMs;
     setAnswers((prev) => ({ ...prev, [question.id]: answer }));
-    saveAnswer(question, answer, timeSpentMs);
+    if (effectiveMode !== 'exam') {
+      const ids = recordedIds();
+      if (!ids.has(question.id)) {
+        ids.add(question.id);
+        saveAnswer(question, answer, timeSpentMs);
+      }
+    }
     // Auto-advance: exam mode only (no feedback to read), first answer on this
     // question, and not the last one. 450ms lets the selection register visually.
     if (autoAdvance && effectiveMode === 'exam' && isFirstAnswer && currentIndex < questions.length - 1) {
@@ -488,6 +504,16 @@ export default function Quiz() {
       })
       .filter((e): e is QuizError => e !== null);
 
+    // Exam: record each answered question once, with its final answer
+    if (effectiveMode === 'exam') {
+      const ids = recordedIds();
+      const toRecord = questions
+        .filter((q) => answers[q.id] !== undefined && !ids.has(q.id))
+        .map((q) => ({ question: q, selectedAnswer: answers[q.id], timeSpentMs: questionTimes.current[q.id] }));
+      toRecord.forEach((r) => ids.add(r.question.id));
+      saveAnswers(toRecord).catch(console.error);
+    }
+
     sessionStorage.setItem('quizResults', JSON.stringify(resultPayload));
     sessionStorage.setItem('quizErrors', JSON.stringify(quizErrors));
     // Store question IDs + mode so "Refaire l'examen" can reload the same questions
@@ -519,7 +545,7 @@ export default function Quiz() {
       updateClassProgress(classIdParam, percent, passed).catch(console.error);
 
       // NOTE: "seen / already-answered" questions are tracked via the user_answers
-      // table (written per-answer by useQuiz.saveAnswer), which is the single source
+      // table (written by useQuiz.saveAnswer / saveAnswers), which is the single source
       // of truth used by the fresh/unseen filters. The old profiles.used_questions
       // mirror was redundant (and only populated on passed quizzes), so it's gone.
     } else {
@@ -533,7 +559,8 @@ export default function Quiz() {
     }
     // Navigate to the results page
     navigate('/results');
-  }, [answers, questions, startTime, isTimed, deadline, classIdParam, categoryParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate, t]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers, questions, startTime, isTimed, deadline, classIdParam, categoryParam, updateClassProgress, user, rawMode, isMiniQuiz, navigate, t, effectiveMode, saveAnswers, attemptKey]);
 
   // Time is up: submit the answers given so far through the normal finish path
   useEffect(() => {

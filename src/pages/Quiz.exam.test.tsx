@@ -15,6 +15,8 @@ const H = vi.hoisted(() => ({
   historyResponder: null as null | ((n: number) => any),
   updateError: null as null | ((payload: any) => any),
   toasts: [] as string[],
+  upserts: [] as any[],
+  pastAnswers: [] as any[],
 }));
 
 const CATS = [
@@ -43,7 +45,8 @@ function resolve(table: string, calls: [string, any[]][]) {
     H.updates.push({ table, payload });
     return { error: null };
   }
-  if (has('upsert')) return { error: null };
+  if (has('upsert')) { H.upserts.push({ table, row: has('upsert')![1][0] }); return { error: null }; }
+  if (table === 'user_answers') return { data: H.pastAnswers, error: null };
   if (table === 'profiles') {
     const sel = String(has('select')?.[1][0] ?? '');
     if (sel === 'exam_history') {
@@ -142,6 +145,7 @@ beforeEach(() => {
   H.auth = { user: { id: 'u1' }, loading: false };
   H.log = []; H.updates = []; H.inserts = []; H.rpcs = [];
   H.historyReads = 0; H.historyResponder = null; H.updateError = null; H.toasts = [];
+  H.upserts = []; H.pastAnswers = [];
   fetchRound = 0;
   resultsMounts = 0;
   localStorage.clear(); sessionStorage.clear();
@@ -389,5 +393,74 @@ describe('Quiz exam: saving the result', () => {
     expect(writes).toHaveLength(1);
     expect(writes[0].map((e: any) => e.id)).toEqual([...OLD.map(() => undefined), 'earlier-1', storedResult().id]);
     expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+});
+
+const answerRows = () => H.inserts.filter((i) => i.table === 'user_answers').flatMap((i) => (Array.isArray(i.row) ? i.row : [i.row]));
+const eloUpdates = () => H.rpcs.filter((r) => r[0] === 'update_elo_rating');
+const reviewUpdates = () => H.upserts.filter((u) => u.table === 'question_reviews');
+const currentQuestionId = () => Number(firstQuestionText()!.slice(1));
+
+describe('Quiz: recording answers', () => {
+  it('exam: records the final answer of each question once, when the exam is submitted', async () => {
+    localStorage.setItem('exam_auto_advance', 'off');
+    renderQuiz();
+    await flush(50);
+    const first = currentQuestionId();
+    await key('1'); await key('2'); await key('1'); await key('3');
+    await flush(50);
+    await key('ArrowRight'); await flush(500);
+    const second = currentQuestionId();
+    await key('2'); await key('1');
+    await flush(50);
+    // Nothing is recorded while the exam is in progress
+    expect(answerRows()).toHaveLength(0);
+    expect(eloUpdates()).toHaveLength(0);
+    expect(reviewUpdates()).toHaveLength(0);
+
+    await finishExam();
+    await flush(5000);
+    const rows = answerRows();
+    expect(rows.map((r) => r.question_id).sort()).toEqual([first, second].sort());
+    expect(rows.find((r) => r.question_id === first).selected_answer).toBe(`C${first}`);
+    expect(rows.find((r) => r.question_id === first).is_correct).toBe(false);
+    expect(rows.find((r) => r.question_id === second).selected_answer).toBe(`A${second}`);
+    expect(rows.find((r) => r.question_id === second).is_correct).toBe(true);
+    expect(eloUpdates().map((r) => r[1].p_question_id).sort()).toEqual([first, second].sort());
+    expect(reviewUpdates().map((u) => u.row.question_id).sort()).toEqual([first, second].sort());
+  });
+
+  it('exam: submitting twice (time-out and button together) records the answers once', async () => {
+    renderQuiz();
+    await flush(50);
+    await key('1'); await flush(1000);
+    await flush(45 * MIN + 5000);
+    expect(answerRows()).toHaveLength(1);
+    expect(eloUpdates()).toHaveLength(1);
+  });
+
+  it('revision: changing an answer does not add a second row or a second rating update', async () => {
+    H.pastAnswers = [{ question_id: 1001, is_correct: false }, { question_id: 2002, is_correct: false }];
+    renderQuiz('/quiz?mode=revision');
+    await flush(50);
+    const id = currentQuestionId();
+    // No feedback in revision: the options stay clickable after answering
+    const pick = async (o: string) => { await act(() => { fireEvent.click(screen.getByText(`${o}${id}`)); }); await flush(50); };
+    await pick('B'); await pick('A'); await pick('B');
+    expect(answerRows()).toHaveLength(1);
+    expect(answerRows()[0].question_id).toBe(id);
+    expect(eloUpdates()).toHaveLength(1);
+    expect(reviewUpdates()).toHaveLength(1);
+  });
+
+  it('training: one row per answered question', async () => {
+    renderQuiz('/quiz?mode=training&category=Rights%20and%20duties');
+    await flush(50);
+    await key('1'); await flush(50);
+    await key('2'); await flush(50);
+    await key('ArrowRight'); await flush(500);
+    await key('3'); await flush(50);
+    expect(answerRows()).toHaveLength(2);
+    expect(eloUpdates()).toHaveLength(2);
   });
 });
